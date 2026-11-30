@@ -1,0 +1,307 @@
+import { Peer } from 'peerjs';
+import { openMedia, MsePlayer } from './engine.js';
+import { Subtitles, langName } from './subs.js';
+
+const $ = id => document.getElementById(id);
+const v = $('v');
+const icon = (el, name) => el.querySelector('i').className = 'bi bi-' + name;
+const PREFIX = 'wtsync-';
+let peer, conn, isHost = false, room = '', latency = 0, remoteMeta = null, ready = false;
+// shared playback state: position t was true at local time "at"
+let state = { v: 0, paused: true, t: 0, at: performance.now() };
+
+const say = s => $('status').textContent = s;
+const expected = () => state.paused ? state.t : state.t + (performance.now() - state.at) / 1000;
+const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; };
+const send = m => { if (conn && conn.open) conn.send(m); };
+const snapshot = type => ({ type, v: state.v, paused: state.paused, t: expected() });
+
+function apply(force) {
+  if (!ready) return;
+  const target = Math.min(expected(), v.duration || 0);
+  // never chase the clock while this side is still loading
+  if (!force && (v.seeking || v.readyState < 3)) return;
+  if (force || Math.abs(v.currentTime - target) > (state.paused ? 0.05 : 0.5)) v.currentTime = target;
+  if (state.paused || target >= v.duration) { v.pause(); $('unlock').hidden = true; }
+  else if (v.paused) v.play().then(() => $('unlock').hidden = true)
+    .catch(e => { if (e.name === 'NotAllowedError') $('unlock').hidden = false; });
+}
+
+// a local user action: change the shared state, then tell the other side
+function act(paused, t) {
+  if (!ready) return;
+  t = Math.max(0, Math.min(t, v.duration));
+  state = { v: state.v + 1, paused, t, at: performance.now() };
+  apply(true);
+  send(snapshot('state'));
+}
+const toggle = () => act(!state.paused && !v.ended ? true : false, v.ended ? 0 : v.currentTime);
+const skip = s => act(state.paused, v.currentTime + s);
+
+let lastSeen = 0;
+function onData(m) {
+  lastSeen = Date.now();
+  if (m.type === 'bye') return conn.close();
+  if (m.type === 'ping') return send({ type: 'pong', s: m.s });
+  if (m.type === 'pong') { latency = (performance.now() - m.s) / 2000; return; }
+  if (m.type === 'meta') { remoteMeta = m; return checkFiles(); }
+  if (m.type !== 'state' && m.type !== 'beat') return;
+  // simultaneous actions get the same version number: the host's one wins
+  const newer = isHost ? m.v > state.v : m.v >= state.v;
+  if (m.type === 'beat' ? (isHost || m.v < state.v) : !newer) return;
+  state = { v: m.v, paused: m.paused, t: m.t + (m.paused ? 0 : latency), at: performance.now() };
+  apply(m.type === 'state');
+}
+
+function wire(c) {
+  conn = c;
+  c.on('open', () => {
+    lastSeen = Date.now();
+    say('وصل شدید. هر کدام فایل خودتان را انتخاب کنید.');
+    online(true);
+    send({ type: 'ping', s: performance.now() });
+    sendMeta();
+    if (isHost) send(snapshot('state'));
+  });
+  c.on('data', onData);
+  c.on('close', () => {
+    if (conn !== c) return;
+    conn = null; remoteMeta = null; checkFiles(); online(false);
+    if (ready) act(true, v.currentTime);
+    say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال قطع شد. صفحه را دوباره باز کن.');
+  });
+}
+
+function start(host, code) {
+  isHost = host; room = code;
+  $('create').disabled = $('join').disabled = true;
+  say('در حال اتصال…');
+  peer = new Peer(host ? PREFIX + code : undefined, window.PEER_OPTIONS || {});
+  peer.on('open', () => {
+    location.hash = code;
+    if (host) {
+      say('کد اتاق: ' + code + ' — منتظر نفر دوم…');
+      $('copy').hidden = false;
+    } else wire(peer.connect(PREFIX + code, { reliable: true }));
+  });
+  peer.on('connection', c => {
+    if (conn && conn.open) return c.on('open', () => c.close());
+    wire(c);
+  });
+  peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
+  peer.on('error', e => {
+    say(e.type === 'peer-unavailable' ? 'اتاقی با این کد پیدا نشد.' : 'خطای اتصال: ' + e.type);
+    if (!conn || !conn.open) { peer.destroy(); $('create').disabled = $('join').disabled = false; }
+  });
+}
+
+$('create').onclick = () => start(true, Math.random().toString(36).slice(2, 8).padEnd(6, '0'));
+$('join').onclick = () => { const c = $('code').value.trim().toLowerCase(); if (c) start(false, c); };
+$('copy').onclick = () => navigator.clipboard.writeText(location.href)
+  .then(() => $('copy').querySelector('span').textContent = 'کپی شد', () => prompt('لینک:', location.href));
+if (location.hash.length > 1) { $('code').value = location.hash.slice(1); say('برای ورود، دکمه «ورود» را بزن.'); }
+
+// ---------- loading the local file ----------
+const subs = new Subtitles(v, $('subs'));
+let fileSize = 0, url = '', media = null, mse = null, audioIndex = 0, generation = 0;
+const controls = ['play', 'back', 'fwd', 'seek'];
+const enable = on => controls.forEach(id => $(id).disabled = !on);
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000);
+}
+function fail(e) {
+  ready = false; enable(false); $('spinner').hidden = true;
+  $('warn').textContent = e?.message || 'پخش این فایل ممکن نشد.';
+}
+
+async function loadFile(f) {
+  const gen = ++generation;
+  ready = false; enable(false); fileSize = f.size;
+  mse?.destroy(); mse = null; media?.input.dispose(); media = null;
+  subs.reset(); subs.setDelay(0); $('delay').textContent = '0.0s'; $('scan').textContent = '';
+  if (url) URL.revokeObjectURL(url);
+  url = '';
+  v.removeAttribute('src'); v.load();
+  $('warn').textContent = ''; $('fname').textContent = f.name;
+  $('drop').hidden = true; $('spinner').hidden = false;
+  try {
+    let opened = null;
+    try { opened = await openMedia(f); } catch (e) { console.warn(e); }
+    if (gen !== generation) return;
+    media = opened;
+    if (/\.(mkv|webm)$/i.test(f.name)) subs.loadEmbedded(f, (p, done) =>
+      $('scan').textContent = done ? '' : `(در حال خواندن ${Math.round(p * 100)}٪)`);
+    // MP4 with one audio track plays fine natively; everything else goes through the remuxer
+    if (media && (/\.mkv$/i.test(f.name) || media.audios.length > 1)) {
+      const preferred = media.audios.findIndex(a => a.isDefault);
+      audioIndex = Math.max(0, preferred);
+      mse = new MsePlayer(v, media, fail);
+      await mse.load(audioIndex, Math.max(0, Math.min(expected(), media.duration - 1)));
+      audioWarning();
+    } else v.src = url = URL.createObjectURL(f);
+  } catch (e) { console.error(e); fail(e); }
+  renderAudio();
+}
+function audioWarning() {
+  if (mse?.audioFailed) toast('صدای این ترک در این مرورگر قابل پخش نیست (مثلاً DTS). ترک دیگری انتخاب کن.');
+}
+async function chooseAudio(i) {
+  if (!mse || i === audioIndex) return;
+  audioIndex = i; ready = false;
+  $('spinner').hidden = false;
+  renderAudio();
+  try { await mse.setAudio(i, expected()); audioWarning(); } catch (e) { fail(e); }
+}
+$('file').onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
+$('openFile').onclick = () => $('file').click();
+v.onloadedmetadata = () => {
+  ready = true;
+  $('seek').max = v.duration;
+  enable(true);
+  sendMeta(); checkFiles(); apply(true);
+};
+v.onerror = () => { if (v.getAttribute('src')) fail({ message: 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' }); };
+v.onwaiting = v.onseeking = () => $('spinner').hidden = false;
+v.oncanplay = v.onplaying = v.onseeked = () => $('spinner').hidden = v.readyState >= 2;
+function sendMeta() { if (ready) send({ type: 'meta', duration: v.duration, size: fileSize }); }
+function checkFiles() {
+  if (ready) $('warn').textContent = remoteMeta && Math.abs(remoteMeta.duration - v.duration) > 1.5
+    ? 'طول دو فایل فرق دارد؛ احتمالاً نسخه‌ها یکی نیستند.' : '';
+}
+
+// ---------- audio and subtitle menus ----------
+function item(label, detail, active, onclick, disabled) {
+  const b = document.createElement('button');
+  const name = document.createElement('span'), extra = document.createElement('small');
+  name.textContent = label; extra.textContent = detail || '';
+  b.append(name, extra);
+  b.className = active ? 'active' : ''; b.onclick = onclick; b.disabled = !!disabled;
+  return b;
+}
+function renderAudio() {
+  const list = mse ? media.audios : [];
+  $('audioList').replaceChildren(...(list.length
+    ? list.map((a, i) => item(a.name || langName(a.lang), `${a.name ? langName(a.lang) + ' · ' : ''}${(a.codec || '?').toUpperCase()}`, i === audioIndex, () => chooseAudio(i)))
+    : [item('صدای اصلی فایل', '', true, null)]));
+}
+subs.onchange = () => {
+  $('subList').replaceChildren(
+    item('خاموش', '', !subs.active, () => subs.select(null)),
+    ...subs.tracks.map(t => item(t.name || langName(t.lang),
+      t.external ? 'فایل خارجی' : t.kind === 'image' ? 'تصویری، پشتیبانی نمی‌شود' : `${t.name ? langName(t.lang) + ' · ' : ''}${t.kind === 'ass' ? 'ASS' : 'SRT'}`,
+      t === subs.active, () => subs.select(t.id), t.kind === 'image')));
+};
+subs.onchange(); renderAudio();
+$('subFile').onchange = e => {
+  const f = e.target.files[0];
+  if (f) subs.addFile(f).then(() => toast('زیرنویس اضافه شد'));
+  e.target.value = '';
+};
+let delay = 0;
+document.querySelectorAll('[data-delay]').forEach(b => b.onclick = () => {
+  delay = Math.round((subs.delay + +b.dataset.delay) * 10) / 10;
+  subs.setDelay(delay);
+  $('delay').textContent = (delay > 0 ? '+' : '') + delay.toFixed(1) + 's';
+});
+// subtitle look is remembered per device
+const looks = { subSize: ['--sub-size', ''], subPos: ['--sub-pos', '%'], subColor: ['--sub-color', ''], subBg: ['--sub-bg', ''] };
+for (const [id, [prop, unit]] of Object.entries(looks)) {
+  const set = () => $('player').style.setProperty(prop, $(id).value + unit);
+  try { $(id).value = localStorage.getItem(id) ?? $(id).value; } catch {}
+  $(id).oninput = () => { set(); try { localStorage.setItem(id, $(id).value); } catch {} };
+  set();
+}
+const sheet = open => { $('sheet').hidden = !open; poke(); };
+$('gear').onclick = () => sheet($('sheet').hidden);
+$('closeSheet').onclick = () => sheet(false);
+
+// ---------- controls ----------
+$('play').onclick = toggle;
+$('back').onclick = () => skip(-10);
+$('fwd').onclick = () => skip(10);
+let dragging = false;
+$('seek').oninput = () => { dragging = true; poke(); };
+$('seek').onchange = e => { dragging = false; act(state.paused, +e.target.value); };
+$('unlock').onclick = () => apply(true);
+
+// show controls, then hide them again while the video is running
+let hideTimer;
+function poke() {
+  $('player').classList.add('show');
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    if (!state.paused && $('sheet').hidden && !dragging) $('player').classList.remove('show');
+  }, 3000);
+}
+let lastTap = 0;
+v.addEventListener('pointerup', e => {
+  if (!$('sheet').hidden) return sheet(false);
+  if (e.pointerType === 'mouse') { toggle(); return poke(); }
+  // touch: double tap on a side skips 10s, single tap shows or hides the controls
+  const x = e.offsetX / v.clientWidth, now = Date.now();
+  if (now - lastTap < 300 && (x < 0.35 || x > 0.65)) {
+    skip(x < 0.5 ? -10 : 10); toast(x < 0.5 ? '۱۰ ثانیه عقب' : '۱۰ ثانیه جلو'); poke();
+  } else if ($('player').classList.contains('show') && !state.paused) $('player').classList.remove('show');
+  else poke();
+  lastTap = now;
+});
+$('stage').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') poke(); });
+$('stage').addEventListener('pointerdown', e => { if (e.target !== v) poke(); });
+
+// volume is local only: nothing here is ever sent
+v.volume = 0.5;
+if (v.volume !== 0.5) $('vol').hidden = true; // iOS: only the hardware buttons set volume
+else v.volume = 1;
+$('vol').oninput = e => { v.volume = +e.target.value; v.muted = false; };
+$('mute').onclick = () => v.muted = !v.muted;
+v.onvolumechange = () => icon($('mute'), v.muted || !v.volume ? 'volume-mute-fill' : 'volume-up-fill');
+
+const isFull = () => document.fullscreenElement || $('player').classList.contains('fake-full');
+function fullIcon() { icon($('full'), isFull() ? 'fullscreen-exit' : 'fullscreen'); subs.repaint(); }
+async function toggleFull() {
+  const p = $('player');
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else if (p.classList.contains('fake-full')) { p.classList.remove('fake-full'); document.body.classList.remove('locked'); }
+  else if (p.requestFullscreen) {
+    await p.requestFullscreen();
+    screen.orientation?.lock?.('landscape').catch(() => {});
+  } else { p.classList.add('fake-full'); document.body.classList.add('locked'); } // iPhone
+  fullIcon();
+}
+$('full').onclick = toggleFull;
+document.addEventListener('fullscreenchange', fullIcon);
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || (e.target.tagName === 'BUTTON' && e.code === 'Space')) return;
+  if (e.code === 'Space') { e.preventDefault(); toggle(); }
+  if (e.code === 'ArrowRight') skip(10);
+  if (e.code === 'ArrowLeft') skip(-10);
+  if (e.code === 'KeyF') toggleFull();
+  if (e.code === 'KeyM') v.muted = !v.muted;
+  if (e.code === 'KeyC') sheet($('sheet').hidden);
+  if (e.code === 'Escape') sheet(false);
+  poke();
+});
+
+const fmt = s => { s = Math.floor(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+let wasPaused = true;
+setInterval(() => {
+  if (!dragging) $('seek').value = v.currentTime;
+  $('time').textContent = fmt(v.currentTime) + ' / ' + fmt(v.duration);
+  const paused = state.paused || v.ended;
+  icon($('play'), paused ? 'play-fill' : 'pause-fill');
+  if (paused !== wasPaused) { wasPaused = paused; poke(); }
+}, 250);
+addEventListener('pagehide', () => send({ type: 'bye' }));
+// heartbeat: host keeps the guest from drifting
+setInterval(() => {
+  if (conn && conn.open && Date.now() - lastSeen > 15000) return conn.close();
+  send({ type: 'ping', s: performance.now() });
+  if (isHost && ready) {
+    if (!state.paused && !v.paused && !v.seeking && v.readyState >= 3) state = { ...state, t: v.currentTime, at: performance.now() };
+    send(snapshot('beat'));
+  }
+}, 2000);

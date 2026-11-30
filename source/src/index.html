@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>تماشای همزمان</title>
+<link rel="stylesheet" href="icons/bootstrap-icons.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo"><i class="bi bi-collection-play-fill"></i> تماشای همزمان</div>
+  <div class="pill" id="pill"><i class="bi bi-circle-fill"></i> <span id="peerState">آفلاین</span></div>
+</header>
+<main>
+  <section class="card" id="room">
+    <div class="row" id="lobby">
+      <button id="create" class="primary"><i class="bi bi-plus-circle"></i> ساخت اتاق</button>
+      <input type="text" id="code" placeholder="کد اتاق" dir="ltr" maxlength="8" autocapitalize="off" autocomplete="off">
+      <button id="join"><i class="bi bi-box-arrow-in-left"></i> ورود</button>
+    </div>
+    <div class="row">
+      <span id="status">اول یکی اتاق بسازد و لینک را برای دیگری بفرستد.</span>
+      <button id="copy" hidden><i class="bi bi-link-45deg"></i> <span>کپی لینک دعوت</span></button>
+    </div>
+  </section>
+
+  <div id="player" class="show" dir="ltr">
+    <div id="stage">
+      <video id="v" playsinline webkit-playsinline preload="auto"></video>
+      <div id="subs"></div>
+      <label id="drop" class="center-box" dir="rtl">
+        <i class="bi bi-film"></i><b>انتخاب فیلم یا انیمه</b>
+        <small>فایل آپلود نمی‌شود و روی دستگاه خودت می‌ماند</small>
+        <input type="file" id="file" accept="video/*,.mkv,.mka" hidden>
+      </label>
+      <div id="spinner" hidden><i class="bi bi-arrow-repeat"></i></div>
+      <button id="unlock" class="center-box" dir="rtl" hidden><i class="bi bi-play-circle"></i><b>برای شروع پخش لمس کن</b></button>
+      <div id="toast" dir="rtl" hidden></div>
+      <div id="mid" class="ui">
+        <button id="back" aria-label="۱۰ ثانیه عقب" disabled><i class="bi bi-arrow-counterclockwise"></i><small>10</small></button>
+        <button id="play" aria-label="پخش" disabled><i class="bi bi-play-fill"></i></button>
+        <button id="fwd" aria-label="۱۰ ثانیه جلو" disabled><i class="bi bi-arrow-clockwise"></i><small>10</small></button>
+      </div>
+      <div id="bar" class="ui">
+        <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled aria-label="زمان">
+        <div class="line">
+          <button id="mute" aria-label="صدا"><i class="bi bi-volume-up-fill"></i></button>
+          <input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="بلندی صدا">
+          <span id="time">0:00 / 0:00</span>
+          <span class="grow"></span>
+          <button id="openFile" aria-label="تغییر فایل"><i class="bi bi-folder2-open"></i></button>
+          <button id="gear" aria-label="زیرنویس و صدا"><i class="bi bi-badge-cc"></i></button>
+          <button id="full" aria-label="تمام صفحه"><i class="bi bi-fullscreen"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sheet" dir="rtl" hidden>
+      <div class="sheet-head"><b>تنظیمات پخش (فقط برای خودت)</b><button id="closeSheet" aria-label="بستن"><i class="bi bi-x-lg"></i></button></div>
+      <h3><i class="bi bi-translate"></i> ترک صدا</h3>
+      <div class="list" id="audioList"></div>
+      <h3><i class="bi bi-badge-cc"></i> زیرنویس <small id="scan"></small></h3>
+      <div class="list" id="subList"></div>
+      <label class="btn"><i class="bi bi-file-earmark-plus"></i> افزودن فایل زیرنویس (SRT / ASS / VTT)
+        <input type="file" id="subFile" accept=".srt,.ass,.ssa,.vtt" hidden></label>
+      <h3><i class="bi bi-sliders"></i> تنظیم زیرنویس</h3>
+      <div class="opt"><span>هماهنگی زمان</span>
+        <span class="stepper" dir="ltr"><button data-delay="-0.5"><i class="bi bi-dash"></i></button><output id="delay">0.0s</output><button data-delay="0.5"><i class="bi bi-plus"></i></button></span></div>
+      <label class="opt"><span>اندازه</span><input type="range" id="subSize" min="0.6" max="2" step="0.1" value="1"></label>
+      <label class="opt"><span>فاصله از پایین</span><input type="range" id="subPos" min="2" max="60" step="1" value="6"></label>
+      <label class="opt"><span>رنگ</span><input type="color" id="subColor" value="#ffffff"></label>
+      <label class="opt"><span>تیرگی پس‌زمینه</span><input type="range" id="subBg" min="0" max="1" step="0.1" value="0"></label>
+      <small class="hint">اندازه، رنگ و جایگاه روی SRT و VTT اثر دارد؛ زیرنویس ASS استایل اصلی خودش را نگه می‌دارد.</small>
+    </div>
+  </div>
+  <div id="fname"></div>
+  <div id="warn"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
