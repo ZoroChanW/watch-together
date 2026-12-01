@@ -11,10 +11,11 @@ let peer, conn, isHost = false, room = '', latency = 0, remoteMeta = null, ready
 let state = { v: 0, paused: true, t: 0, at: performance.now() };
 
 const say = s => $('status').textContent = s;
-const expected = () => state.paused ? state.t : state.t + (performance.now() - state.at) / 1000;
+const expected = () => state.paused || state.hold ? state.t : state.t + (performance.now() - state.at) / 1000;
 const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; };
 const send = m => { if (conn && conn.open) conn.send(m); };
-const snapshot = type => ({ type, v: state.v, paused: state.paused, t: expected() });
+const snapshot = type => ({ type, v: state.v, paused: state.paused, hold: !!state.hold, t: expected() });
+const partner = () => !!(conn && conn.open && remoteMeta); // other side is here and has a file
 
 function apply(force) {
   if (!ready) return;
@@ -24,7 +25,7 @@ function apply(force) {
   const drift = target - v.currentTime;
   if (force || Math.abs(drift) > (state.paused ? 0.05 : 2)) { v.currentTime = target; v.playbackRate = 1; }
   else if (!state.paused) v.playbackRate = Math.abs(drift) > 0.35 ? 1 + Math.sign(drift) * 0.05 : Math.abs(drift) < 0.1 ? 1 : v.playbackRate;
-  if (state.paused || target >= v.duration) { v.pause(); $('unlock').hidden = true; }
+  if (state.paused || state.hold || target >= v.duration) { v.pause(); $('unlock').hidden = true; }
   else if (v.paused) v.play().then(() => $('unlock').hidden = true)
     .catch(e => { if (e.name === 'NotAllowedError') $('unlock').hidden = false; });
 }
@@ -34,7 +35,7 @@ function act(paused, t) {
   if (!ready) return;
   t = Math.max(0, Math.min(t, v.duration));
   if (!paused && (busy || peerBusy)) { paused = true; toast('صبر کنید تا زیرنویس هر دو طرف آماده شود.'); }
-  state = { v: state.v + 1, paused, t, at: performance.now() };
+  state = { v: state.v + 1, paused, hold: !paused && partner(), t, at: performance.now() };
   apply(true);
   send(snapshot('state'));
 }
@@ -45,7 +46,7 @@ let lastSeen = 0;
 // "busy" = this side is still preparing the file or its subtitles; nobody plays meanwhile
 let busy = false, peerBusy = false, progress = 0;
 function holdAll() {
-  state = { v: state.v + 1, paused: true, t: expected(), at: performance.now() };
+  state = { v: state.v + 1, paused: true, hold: false, t: expected(), at: performance.now() };
   send(snapshot('state'));
   apply(true);
 }
@@ -56,8 +57,53 @@ function setBusy(on) {
   if (on && !state.paused) holdAll();
   renderWait();
 }
+// ---------- start together ----------
+// After play or seek both sides buffer first. The guest reports "ready",
+// the host (once ready too) says "go" and starts one network delay later.
+function buffered() {
+  if (!fileChosen) return true; // nothing to wait for on this side
+  if (!ready || v.seeking || v.readyState < 3) return false;
+  if (v.readyState === 4) return true;
+  const t = v.currentTime, b = v.buffered;
+  for (let i = 0; i < b.length; i++)
+    if (t >= b.start(i) - 0.5 && t < b.end(i)) return b.end(i) >= Math.min(t + 3, v.duration - 0.5);
+  return false;
+}
+function release() {
+  if (!state.hold) return;
+  state = { ...state, hold: false, at: performance.now() };
+  apply(false);
+  renderWait();
+}
+function go() {
+  const current = state;
+  current.going = true;
+  send({ type: 'go', v: current.v });
+  setTimeout(() => state === current && release(), Math.min(latency, 1) * 1000);
+}
+let holdSince = 0;
+setInterval(() => {
+  if (!state.hold) { if (holdSince) { holdSince = 0; renderWait(); } return; }
+  holdSince ||= Date.now();
+  if (!conn || !conn.open) return release();
+  if (buffered() && !state.going) {
+    if (!isHost && !state.reported) { state.reported = true; send({ type: 'ready', v: state.v, t: state.t }); }
+    if (isHost && (state.peerReady || !partner())) go();
+  }
+  renderWait();
+}, 100);
+
 function renderWait() {
-  $('wait').hidden = !(busy || peerBusy);
+  const loading = busy || peerBusy;
+  // a quick sync stays invisible; the pill appears only if it takes a moment
+  const syncing = !loading && state.hold && holdSince && Date.now() - holdSince > 400;
+  $('wait').hidden = !(loading || syncing);
+  $('wait').classList.toggle('small', !!syncing);
+  if (syncing) {
+    $('waitText').textContent = buffered() ? 'منتظر بافر طرف مقابل…' : 'در حال بافر…';
+    $('skipWait').hidden = Date.now() - holdSince < 15000;
+    return;
+  }
   $('waitText').textContent = busy
     ? 'در حال آماده‌سازی زیرنویس' + (progress ? ` ${Math.round(progress * 100)}٪` : '…')
     : 'منتظر آماده شدن طرف مقابل…';
@@ -68,13 +114,16 @@ function onData(m) {
   if (m.type === 'busy') { peerBusy = m.busy; if (peerBusy && !state.paused) holdAll(); return renderWait(); }
   if (m.type === 'bye') return conn.close();
   if (m.type === 'ping') return send({ type: 'pong', s: m.s });
+  if (m.type === 'ready') { if (isHost && m.v === state.v && Math.abs(m.t - state.t) < 0.05) state.peerReady = true; return; }
+  if (m.type === 'go') { if (m.v === state.v) release(); return; }
   if (m.type === 'pong') { latency = (performance.now() - m.s) / 2000; return; }
   if (m.type === 'meta') { remoteMeta = m; return checkFiles(); }
   if (m.type !== 'state' && m.type !== 'beat') return;
   // simultaneous actions get the same version number: the host's one wins
   const newer = isHost ? m.v > state.v : m.v >= state.v;
   if (m.type === 'beat' ? (isHost || m.v < state.v) : !newer) return;
-  state = { v: m.v, paused: m.paused, t: m.t + (m.paused ? 0 : latency), at: performance.now() };
+  if (m.type === 'beat' && (m.hold || state.hold)) return;
+  state = { v: m.v, paused: m.paused, hold: m.hold, t: m.t + (m.paused || m.hold ? 0 : latency), at: performance.now() };
   if ((busy || peerBusy) && !state.paused) return holdAll();
   apply(m.type === 'state');
 }
@@ -94,7 +143,7 @@ function wire(c) {
   c.on('close', () => {
     if (conn !== c) return;
     conn = null; remoteMeta = null; checkFiles(); online(false);
-    peerBusy = false; renderWait();
+    peerBusy = false; release(); renderWait();
     if (ready) act(true, v.currentTime);
     say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال قطع شد. صفحه را دوباره باز کن.');
   });
@@ -131,7 +180,7 @@ if (location.hash.length > 1) { $('code').value = location.hash.slice(1); say('�
 
 // ---------- loading the local file ----------
 const subs = new Subtitles(v, $('subs'));
-let fileSize = 0, url = '', media = null, mse = null, audioIndex = 0, generation = 0;
+let fileChosen = false, resync = false, fileSize = 0, url = '', media = null, mse = null, audioIndex = 0, generation = 0;
 const controls = ['play', 'back', 'fwd', 'seek'];
 const enable = on => controls.forEach(id => $(id).disabled = !on);
 
@@ -147,7 +196,7 @@ function fail(e) {
 
 async function loadFile(f) {
   const gen = ++generation;
-  ready = false; enable(false); fileSize = f.size;
+  fileChosen = true; ready = false; enable(false); fileSize = f.size;
   mse?.destroy(); mse = null; media?.input.dispose(); media = null;
   subs.reset(); subs.setDelay(0); $('delay').textContent = '0.0s'; $('scan').textContent = '';
   if (url) URL.revokeObjectURL(url);
@@ -190,7 +239,7 @@ function audioWarning() {
 }
 async function chooseAudio(i) {
   if (!mse || i === audioIndex) return;
-  audioIndex = i; ready = false;
+  audioIndex = i; ready = false; resync = true;
   $('spinner').hidden = false;
   renderAudio();
   try { await mse.setAudio(i, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
@@ -202,6 +251,7 @@ v.onloadedmetadata = () => {
   $('seek').max = v.duration;
   enable(true);
   sendMeta(); checkFiles(); apply(true);
+  if (resync) { resync = false; act(state.paused, expected()); }
 };
 v.onerror = () => { if (v.getAttribute('src')) fail({ message: 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' }); };
 v.onwaiting = v.onseeking = () => $('spinner').hidden = false;
@@ -212,7 +262,20 @@ function checkFiles() {
     ? 'طول دو فایل فرق دارد؛ احتمالاً نسخه‌ها یکی نیستند.' : '';
 }
 
-$('skipWait').onclick = () => { subs.live = true; subs.refresh(); setBusy(false); };
+$('skipWait').onclick = () => {
+  if (busy) { subs.live = true; subs.refresh(); return setBusy(false); }
+  send({ type: 'go', v: state.v }); release();
+};
+// if one side runs out of data mid-playback, both stop and restart together
+let stallTimer, lastStall = 0;
+v.addEventListener('waiting', () => {
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => {
+    if (state.paused || state.hold || v.seeking || v.readyState >= 3 || !partner() || Date.now() - lastStall < 5000) return;
+    lastStall = Date.now();
+    act(false, v.currentTime);
+  }, 800);
+});
 
 // technical details, useful when a particular file misbehaves
 async function renderInfo() {
@@ -227,7 +290,7 @@ try { $('compat').checked = localStorage.getItem('compat') === '1'; } catch {}
 $('compat').onchange = async () => {
   try { localStorage.setItem('compat', $('compat').checked ? '1' : '0'); } catch {}
   if (!mse) return;
-  mse.compat = $('compat').checked; ready = false;
+  mse.compat = $('compat').checked; ready = false; resync = true;
   try { await mse.setAudio(audioIndex, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
 };
 
@@ -360,7 +423,7 @@ setInterval(() => {
   if (conn && conn.open && Date.now() - lastSeen > 15000) return conn.close();
   send({ type: 'ping', s: performance.now() });
   if (isHost && ready) {
-    if (!state.paused && !v.paused && !v.seeking && v.readyState >= 3) state = { ...state, t: v.currentTime, at: performance.now() };
+    if (!state.paused && !state.hold && !v.paused && !v.seeking && v.readyState >= 3) state = { ...state, t: v.currentTime, at: performance.now() };
     send(snapshot('beat'));
   }
 }, 2000);
