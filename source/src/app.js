@@ -1,5 +1,6 @@
 import { Peer } from 'peerjs';
 import { openMedia, MsePlayer } from './engine.js';
+import { RemoteFile, RemoteSubtitles } from './remote.js';
 import { Subtitles, langName } from './subs.js';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +11,9 @@ let peer, conn, isHost = false, room = '', latency = 0, remoteMeta = null, ready
 // shared playback state: position t was true at local time "at"
 let state = { v: 0, paused: true, t: 0, at: performance.now() };
 
-const say = s => $('status').textContent = s;
+const say = s => $('status').textContent = $('homeMsg').textContent = s;
+// link: the leader's current direct link; locked: only the leader controls playback
+let link = '', locked = false;
 const expected = () => state.paused || state.hold ? state.t : state.t + (performance.now() - state.at) / 1000;
 const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; document.body.classList.toggle('connected', on); };
 const send = m => { if (conn && conn.open) conn.send(m); };
@@ -31,8 +34,9 @@ function apply(force) {
 }
 
 // a local user action: change the shared state, then tell the other side
-function act(paused, t) {
+function act(paused, t, automatic) {
   if (!ready) return;
+  if (!automatic && locked && !isHost && conn?.open) return toast('کنترل پخش فعلاً دست لیدر اتاق است.');
   t = Math.max(0, Math.min(t, v.duration));
   if (!paused && (busy || peerBusy)) { paused = true; toast('صبر کنید تا زیرنویس هر دو طرف آماده شود.'); }
   state = { v: state.v + 1, paused, hold: !paused && partner(), t, at: performance.now() };
@@ -42,7 +46,7 @@ function act(paused, t) {
 const toggle = () => act(!state.paused && !v.ended ? true : false, v.ended ? 0 : v.currentTime);
 // short ripple on the side we jumped towards
 function flash(id) { const el = $(id); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
-const skip = s => { if (!ready) return; flash(s < 0 ? 'flashBack' : 'flashFwd'); act(state.paused, v.currentTime + s); };
+const skip = s => { if (!ready) return; if (locked && !isHost && conn?.open) return act(); flash(s < 0 ? 'flashBack' : 'flashFwd'); act(state.paused, v.currentTime + s); };
 
 let lastSeen = 0;
 // "busy" = this side is still preparing the file or its subtitles; nobody plays meanwhile
@@ -115,11 +119,13 @@ function onData(m) {
   lastSeen = Date.now();
   if (m.type === 'busy') { peerBusy = m.busy; if (peerBusy && !state.paused) holdAll(); return renderWait(); }
   if (m.type === 'bye') return conn.close();
+  if (m.type === 'lock') { if (!isHost) { locked = !!m.on; renderRole(); } return; }
+  if (m.type === 'source') return isHost ? undefined : followLeader(m.url);
   if (m.type === 'ping') return send({ type: 'pong', s: m.s });
   if (m.type === 'ready') { if (isHost && m.v === state.v && Math.abs(m.t - state.t) < 0.05) state.peerReady = true; return; }
   if (m.type === 'go') { if (m.v === state.v) release(); return; }
   if (m.type === 'pong') { latency = (performance.now() - m.s) / 2000; return; }
-  if (m.type === 'meta') { remoteMeta = m; return checkFiles(); }
+  if (m.type === 'meta') { remoteMeta = m.duration ? m : null; return checkFiles(); }
   if (m.type !== 'state' && m.type !== 'beat') return;
   // simultaneous actions get the same version number: the host's one wins
   const newer = isHost ? m.v > state.v : m.v >= state.v;
@@ -134,20 +140,22 @@ function wire(c) {
   conn = c;
   c.on('open', () => {
     lastSeen = Date.now();
-    say('وصل شدید. هر کدام فایل خودتان را انتخاب کنید.');
+    say(isHost ? 'دوستت وصل شد.' : 'به اتاق وصل شدی.');
     online(true);
     send({ type: 'ping', s: performance.now() });
     sendMeta();
     send({ type: 'busy', busy });
-    if (isHost) send(snapshot('state'));
+    if (isHost) { send(snapshot('state')); send({ type: 'lock', on: locked }); send({ type: 'source', url: link }); }
+    renderRole();
   });
   c.on('data', onData);
   c.on('close', () => {
     if (conn !== c) return;
     conn = null; remoteMeta = null; checkFiles(); online(false);
     peerBusy = false; release(); renderWait();
-    if (ready) act(true, v.currentTime);
-    say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال قطع شد. صفحه را دوباره باز کن.');
+    if (ready) act(true, v.currentTime, true);
+    locked = false; renderRole();
+    say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال با لیدر قطع شد. صفحه را دوباره باز کن.');
   });
 }
 
@@ -158,9 +166,11 @@ function start(host, code) {
   peer = new Peer(host ? PREFIX + code : undefined, window.PEER_OPTIONS || {});
   peer.on('open', () => {
     location.hash = code;
+    showWatch(); renderRole();
     if (host) {
       say('کد اتاق: ' + code + ' — منتظر نفر دوم…');
       $('copy').hidden = false;
+      $('invite').hidden = true;
     } else wire(peer.connect(PREFIX + code, { reliable: true }));
   });
   peer.on('connection', c => {
@@ -170,19 +180,43 @@ function start(host, code) {
   peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
   peer.on('error', e => {
     say(e.type === 'peer-unavailable' ? 'اتاقی با این کد پیدا نشد.' : 'خطای اتصال: ' + e.type);
-    if (!conn || !conn.open) { peer.destroy(); $('create').disabled = $('join').disabled = false; }
+    if (!conn || !conn.open) { peer.destroy(); peer = null; $('create').disabled = $('join').disabled = false; renderRole(); }
   });
 }
 
-$('create').onclick = () => start(true, Math.random().toString(36).slice(2, 8).padEnd(6, '0'));
+// ---------- pages and roles ----------
+function showWatch() { document.body.classList.add('watching'); $('home').hidden = true; $('watch').hidden = false; }
+function renderRole() {
+  const role = !peer || peer.destroyed ? 'solo' : isHost ? 'leader' : 'guest';
+  $('role').textContent = { solo: 'تنها', leader: 'لیدر اتاق', guest: 'مهمان' }[role];
+  $('role').className = role;
+  $('lockRow').hidden = role !== 'leader';
+  $('invite').hidden = role !== 'solo';
+  $('copy').hidden = role !== 'leader';
+  document.body.classList.toggle('no-control', role === 'guest' && locked);
+  // during a link session only the leader changes what is playing
+  $('openFile').hidden = role === 'guest' && !!link;
+  $('dropWait').hidden = role !== 'guest';
+}
+const newRoom = () => start(true, Math.random().toString(36).slice(2, 8).padEnd(6, '0'));
+$('create').onclick = () => { showWatch(); newRoom(); };
+$('invite').onclick = newRoom;
+$('solo').onclick = () => { showWatch(); renderRole(); say('تنها تماشا می‌کنی. هر وقت خواستی می‌توانی دوستت را دعوت کنی.'); };
+$('leave').onclick = $('home-link').onclick = e => {
+  e.preventDefault();
+  if (!document.body.classList.contains('watching')) return;
+  send({ type: 'bye' }); location.href = location.pathname;
+};
+$('lock').onchange = () => { locked = $('lock').checked; send({ type: 'lock', on: locked }); };
+$('code').onkeydown = e => { if (e.key === 'Enter') $('join').click(); };
 $('join').onclick = () => { const c = $('code').value.trim().toLowerCase(); if (c) start(false, c); };
 $('copy').onclick = () => navigator.clipboard.writeText(location.href)
   .then(() => $('copy').querySelector('span').textContent = 'کپی شد', () => prompt('لینک:', location.href));
-if (location.hash.length > 1) { $('code').value = location.hash.slice(1); say('برای ورود، دکمه «ورود» را بزن.'); }
+if (location.hash.length > 1) { $('code').value = location.hash.slice(1); say('به یک اتاق دعوت شده‌ای؛ دکمه «ورود» را بزن.'); document.body.classList.add('invited'); }
 
 // ---------- loading the local file ----------
 const subs = new Subtitles(v, $('subs'));
-let fileChosen = false, resync = false, fileSize = 0, url = '', media = null, mse = null, audioIndex = 0, generation = 0;
+let remote = null, fileChosen = false, resync = false, fileSize = 0, url = '', media = null, mse = null, audioIndex = 0, generation = 0;
 const controls = ['play', 'back', 'fwd', 'seek'];
 const enable = on => controls.forEach(id => $(id).disabled = !on);
 
@@ -196,26 +230,46 @@ function fail(e) {
   $('warn').textContent = e?.message || 'پخش این فایل ممکن نشد.';
 }
 
-async function loadFile(f) {
+// f is a File from this device, or { url, name } for a direct link
+async function loadSource(f) {
   const gen = ++generation;
-  fileChosen = true; ready = false; enable(false); fileSize = f.size;
+  const isLink = !(f instanceof Blob);
+  fileChosen = true; ready = false; enable(false); fileSize = f.size || 0;
+  remote?.close(); remote = null; v.pause();
   mse?.destroy(); mse = null; media?.input.dispose(); media = null;
   subs.reset(); subs.setDelay(0); $('delay').textContent = '0.0s'; $('scan').textContent = '';
   if (url) URL.revokeObjectURL(url);
   url = '';
   v.removeAttribute('src'); v.load();
   $('warn').textContent = ''; $('fname').textContent = f.name;
-  $('drop').hidden = true; $('spinner').hidden = false;
+  $('drop').hidden = true; $('dropClose').hidden = false; $('spinner').hidden = false;
   const isMatroska = /\.(mkv|webm)$/i.test(f.name);
+  renderInfo();
   progress = 0; setBusy(true);
-  let videoDone = false, subsDone = !isMatroska;
+  let videoDone = false, subsDone = !isMatroska || isLink;
   const settle = () => { if (gen === generation && videoDone && subsDone) setBusy(false); else renderWait(); };
   try {
     let opened = null;
-    try { opened = await openMedia(f); } catch (e) { console.warn(e); }
+    let input = f;
+    if (isLink) {
+      // MP4 links play natively; reading inside a file needs the server's permission
+      input = null;
+      if (!/\.(mp4|m4v)$/i.test(f.name)) {
+        const r = remote = new RemoteFile(f.url);
+        try { await r.open(); input = r; fileSize = r.size; }
+        catch (e) { console.warn(e); if (gen === generation) toast('سرور این لینک اجازه خواندن فایل را نمی‌دهد؛ پخش ساده بدون انتخاب صدا و زیرنویس داخلی.'); }
+      }
+    }
+    if (input) try { opened = await openMedia(input); } catch (e) { console.warn(e); }
     if (gen !== generation) return;
     media = opened;
-    if (isMatroska) subs.loadEmbedded(f, (p, done) => {
+    if (isLink && media && isMatroska) {
+      const alive = fn => x => { if (gen === generation) fn(x); };
+      await new RemoteSubtitles(remote, { onTracks: alive(t => subs.addTracks(t)), onFonts: alive(x => subs.addFonts(x)), onCues: alive(c => subs.addCues(c)) })
+        .readHeader().catch(e => console.warn(e));
+      if (gen !== generation) return;
+    }
+    if (!isLink && isMatroska) subs.loadEmbedded(f, (p, done) => {
       if (gen !== generation) return;
       progress = p; subsDone = subsDone || done;
       $('scan').textContent = done ? '' : `(در حال خواندن ${Math.round(p * 100)}٪)`;
@@ -229,7 +283,8 @@ async function loadFile(f) {
       mse.compat = $('compat').checked;
       await mse.load(audioIndex, Math.max(0, Math.min(expected(), media.duration - 1)));
       audioWarning();
-    } else v.src = url = URL.createObjectURL(f);
+    } else if (isLink) v.src = f.url;
+    else v.src = url = URL.createObjectURL(f);
   } catch (e) { console.error(e); fail(e); }
   if (gen !== generation) return;
   videoDone = true; settle();
@@ -246,16 +301,76 @@ async function chooseAudio(i) {
   renderAudio();
   try { await mse.setAudio(i, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
 }
-$('file').onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
-$('openFile').onclick = () => $('file').click();
+// ---------- choosing what to play ----------
+function parseLink(value) {
+  let u;
+  try { u = new URL(value.trim()); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  let name = u.pathname.split('/').pop() || u.hostname;
+  try { name = decodeURIComponent(name); } catch {}
+  return { url: u.href, name, host: u.hostname };
+}
+// drop whatever is loaded and go back to the chooser
+function unload() {
+  generation++; fileChosen = false; ready = false; enable(false); setBusy(false);
+  mse?.destroy(); mse = null; media?.input.dispose(); media = null; remote?.close(); remote = null;
+  subs.reset(); v.removeAttribute('src'); v.load();
+  $('warn').textContent = ''; $('fname').textContent = ''; $('spinner').hidden = true;
+  $('drop').hidden = false; $('dropClose').hidden = true;
+  send({ type: 'meta', duration: null });
+}
+// the leader (or a solo viewer) starts something new from the beginning
+function newSource() {
+  state = { v: state.v + 1, paused: true, hold: false, t: 0, at: performance.now() };
+  remoteMeta = null;
+  send(snapshot('state'));
+  send({ type: 'source', url: link });
+}
+function playLink(value) {
+  const item = parseLink(value);
+  if (!item) return toast('یک لینک کامل و درست وارد کن (https://…).');
+  if (location.protocol === 'https:' && item.url.startsWith('http:')) return toast('مرورگر لینک http را روی این سایت باز نمی‌کند؛ لینک https لازم است.');
+  link = item.url;
+  if (isHost || !peer) newSource();
+  loadSource(item);
+}
+function followLeader(address) {
+  const item = address ? parseLink(address) : null;
+  if (!item) {
+    if (link) { link = ''; unload(); toast('لیدر منبع را عوض کرد؛ فایل خودت را انتخاب کن.'); }
+    return renderRole();
+  }
+  if (item.url === link) return;
+  link = item.url; remoteMeta = null;
+  renderRole();
+  toast('در حال باز کردن لینک لیدر از ' + item.host);
+  loadSource(item);
+}
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (isHost || !peer) { const had = link; link = ''; if (had) newSource(); }
+  loadSource(f);
+};
+$('linkForm').onsubmit = e => { e.preventDefault(); playLink($('link').value); };
+document.querySelectorAll('[data-source]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-source]').forEach(o => { o.classList.toggle('active', o === b); $(o.dataset.source).hidden = o !== b; });
+});
+$('openFile').onclick = () => { $('drop').hidden = !$('drop').hidden; };
+$('dropClose').onclick = () => $('drop').hidden = true;
 v.onloadedmetadata = () => {
   ready = true;
   $('seek').max = v.duration;
   enable(true);
   sendMeta(); checkFiles(); apply(true);
-  if (resync) { resync = false; act(state.paused, expected()); }
+  if (resync) { resync = false; act(state.paused, expected(), true); }
 };
-v.onerror = () => { if (v.getAttribute('src')) fail({ message: 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' }); };
+v.onerror = () => {
+  if (!v.getAttribute('src')) return;
+  fail({ message: link ? 'این لینک باز نشد: سرور اجازه نمی‌دهد، لینک منقضی شده یا فرمت پشتیبانی نمی‌شود.' : 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' });
+  setBusy(false);
+};
 v.onwaiting = v.onseeking = () => $('spinner').hidden = false;
 v.oncanplay = v.onplaying = v.onseeked = () => $('spinner').hidden = v.readyState >= 2;
 function sendMeta() { if (ready) send({ type: 'meta', duration: v.duration, size: fileSize }); }
@@ -275,16 +390,17 @@ v.addEventListener('waiting', () => {
   stallTimer = setTimeout(() => {
     if (state.paused || state.hold || v.seeking || v.readyState >= 3 || !partner() || Date.now() - lastStall < 5000) return;
     lastStall = Date.now();
-    act(false, v.currentTime);
+    act(false, v.currentTime, true);
   }, 800);
 });
 
 // technical details, useful when a particular file misbehaves
 async function renderInfo() {
-  if (!media) return $('info').textContent = '';
+  if (!media) return $('info').textContent = v.getAttribute('src') ? 'mode: native' : '';
   const a = media.audios[mse ? audioIndex : 0];
   const parts = [`video: ${await media.video.getCodecParameterString()}`];
   if (a) parts.push(`audio: ${await a.track.getCodecParameterString()} ${await a.track.getSampleRate()}Hz ${await a.track.getNumberOfChannels()}ch`);
+  if (link) parts.push('source: link');
   parts.push(!mse ? 'mode: native' : !mse.plan ? 'mode: no audio' : mse.plan.copy ? 'mode: copy' : `mode: transcode → ${mse.plan.codec}`);
   $('info').textContent = parts.join('\n');
 }

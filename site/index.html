@@ -10,35 +10,67 @@
 </head>
 <body>
 <header>
-  <div class="logo"><span class="mark"><i class="bi bi-play-fill"></i></span> تماشای همزمان</div>
+  <a class="logo" href="./" id="home-link"><span class="mark"><i class="bi bi-play-fill"></i></span> تماشای همزمان</a>
   <div class="pill" id="pill"><span class="dot"></span> <span id="peerState">آفلاین</span></div>
 </header>
 <main>
-  <section id="room">
-    <div id="lobby">
-      <button id="create" class="solid"><i class="bi bi-plus-lg"></i> ساخت اتاق</button>
-      <span class="or">یا</span>
-      <div class="joinbox">
-        <input type="text" id="code" placeholder="کد اتاق" dir="ltr" maxlength="8" autocapitalize="off" autocomplete="off">
-        <button id="join">ورود <i class="bi bi-arrow-left"></i></button>
-      </div>
-    </div>
-    <div class="statusline">
-      <span id="status">اول یکی اتاق بسازد و لینک را برای دیگری بفرستد.</span>
+<section id="home">
+  <h1>با هم فیلم ببینید،<br>از هر جا که هستید.</h1>
+  <p class="lead">فایل خودتان یا یک لینک مستقیم؛ پخش و توقف برای هر دو همزمان است.</p>
+  <div class="cards">
+    <article id="cardCreate">
+      <i class="bi bi-people"></i><h2>ساخت اتاق</h2>
+      <p>تو لیدر می‌شوی، لینک دعوت می‌فرستی و ویدیو را انتخاب می‌کنی.</p>
+      <button id="create" class="solid">ساخت اتاق</button>
+    </article>
+    <article id="cardJoin">
+      <i class="bi bi-door-open"></i><h2>ورود به اتاق</h2>
+      <p>کدی که دوستت فرستاده را وارد کن.</p>
+      <div class="joinbox"><input type="text" id="code" placeholder="کد اتاق" dir="ltr" maxlength="8" autocapitalize="off" autocomplete="off"><button id="join">ورود</button></div>
+    </article>
+    <article id="cardSolo">
+      <i class="bi bi-person"></i><h2>تماشای تنها</h2>
+      <p>بدون اتاق؛ فایل یا لینک را باز کن و ببین.</p>
+      <button id="solo">شروع</button>
+    </article>
+  </div>
+  <p id="homeMsg"></p>
+</section>
+
+<section id="watch" hidden>
+  <div id="room">
+    <span id="role"></span>
+    <span id="status"></span>
+    <span class="actions">
+      <label id="lockRow" hidden>فقط من کنترل کنم <input type="checkbox" id="lock" class="switch"></label>
+      <button id="invite" hidden><i class="bi bi-person-plus"></i> دعوت دوست</button>
       <button id="copy" hidden><i class="bi bi-link-45deg"></i> <span>کپی لینک دعوت</span></button>
-    </div>
-  </section>
+      <button id="leave" class="icon" aria-label="خروج" title="خروج"><i class="bi bi-box-arrow-left"></i></button>
+    </span>
+  </div>
 
   <div id="player" class="show" dir="ltr">
     <div id="stage">
       <video id="v" playsinline webkit-playsinline preload="auto"></video>
       <div id="subs"></div>
       <div id="shade" class="ui"></div>
-      <label id="drop" class="center-box" dir="rtl">
-        <span class="ring"><i class="bi bi-film"></i></span><b>انتخاب فیلم یا انیمه</b>
-        <small>فایل آپلود نمی‌شود و روی دستگاه خودت می‌ماند</small>
-        <input type="file" id="file" accept="video/*,.mkv,.mka" hidden>
-      </label>
+      <div id="drop" dir="rtl">
+        <div class="panel">
+          <button id="dropClose" class="icon" aria-label="بستن" hidden><i class="bi bi-x-lg"></i></button>
+          <b>چه چیزی ببینیم؟</b>
+          <nav class="tabs"><button data-source="srcFile" class="active">فایل دستگاه</button><button data-source="srcLink">لینک مستقیم</button></nav>
+          <div id="srcFile">
+            <label class="btn solid"><i class="bi bi-folder2-open"></i> انتخاب فیلم یا انیمه
+              <input type="file" id="file" accept="video/*,.mkv,.mka" hidden></label>
+            <small>فایل آپلود نمی‌شود و روی دستگاه خودت می‌ماند</small>
+          </div>
+          <div id="srcLink" hidden>
+            <form id="linkForm" class="joinbox" novalidate><input type="url" id="link" placeholder="https://…/video.mkv" dir="ltr" autocomplete="off"><button>پخش</button></form>
+            <small>در اتاق، لینک لیدر برای دوستش هم خودکار باز می‌شود</small>
+          </div>
+          <small id="dropWait" hidden>یا صبر کن لیدر لینک بگذارد</small>
+        </div>
+      </div>
       <div id="flashBack" class="flash"><i class="bi bi-rewind-fill"></i><span>10</span></div>
       <div id="flashFwd" class="flash"><i class="bi bi-fast-forward-fill"></i><span>10</span></div>
       <div id="spinner" hidden></div>
@@ -102,6 +134,7 @@
   </div>
   <div id="fname"></div>
   <div id="warn"></div>
+</section>
 </main>
 <script type="module" src="app.js"></script>
 </body>

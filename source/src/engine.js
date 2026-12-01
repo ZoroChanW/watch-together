@@ -1,6 +1,6 @@
 // Plays containers the browser can't handle itself (MKV, multiple audio tracks):
 // remux the chosen tracks into fragmented MP4 on the fly and feed Media Source.
-import { Input, ALL_FORMATS, BlobSource, EncodedPacketSink, AudioSampleSink, AudioSampleSource,
+import { Input, ALL_FORMATS, BlobSource, CustomSource, EncodedPacketSink, AudioSampleSink, AudioSampleSource,
   Output, Mp4OutputFormat, StreamTarget, EncodedVideoPacketSource, EncodedAudioPacketSource,
   canEncodeAudio } from 'mediabunny';
 import { registerAc3Decoder } from '@mediabunny/ac3';
@@ -9,8 +9,10 @@ registerAc3Decoder();
 const MS = () => window.ManagedMediaSource || window.MediaSource;
 const AHEAD = 25, BEHIND = 15;
 
-export async function openMedia(file) {
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+// source: a File, or a RemoteFile for direct links
+export async function openMedia(source) {
+  const input = new Input({ formats: ALL_FORMATS, source: source instanceof Blob ? new BlobSource(source)
+    : new CustomSource({ getSize: () => source.size, read: (a, b) => source.read(a, b), prefetchProfile: 'network' }) });
   const video = await input.getPrimaryVideoTrack();
   if (!video) throw new Error('ویدیویی داخل فایل پیدا نشد.');
   const audios = [];
@@ -18,7 +20,7 @@ export async function openMedia(file) {
     audios.push({ track: t, lang: await t.getLanguageCode(), name: await t.getName(),
       codec: await t.getCodec(), isDefault: (await t.getDisposition()).default });
   }
-  return { input, video, audios, duration: await input.computeDuration() };
+  return { input, video, audios, duration: await input.getDurationFromMetadata() || await input.computeDuration() };
 }
 
 

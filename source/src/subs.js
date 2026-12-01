@@ -60,15 +60,9 @@ export class Subtitles {
     const w = this.worker = new Worker(asset('mkv-worker.js'));
     w.onmessage = ({ data }) => {
       if (data.type === 'tracks') {
-        for (const t of data.tracks) this.tracks.push({ ...t, id: 'mkv' + t.number, cues: [], lang: t.bcp || t.lang });
-        this.onchange();
-        // prefer Persian, then whatever the file marks as default
-        const usable = this.tracks.filter(t => t.kind !== 'image');
-        const pick = usable.find(t => /^(fa|per|fas)/.test(t.lang)) || usable.find(t => t.isDefault) || usable[0];
-        if (pick && !this.active) this.select(pick.id);
+        this.addTracks(data.tracks);
       } else if (data.type === 'fonts') {
-        this.fonts.push(...data.fonts);
-        if (this.active?.kind === 'ass') this.mountAss();
+        this.addFonts(data.fonts);
       } else if (data.type === 'cues') {
         for (const c of data.cues) this.tracks.find(t => t.number === c.track)?.cues.push(c);
         if (data.done) this.prepare().finally(() => w === this.worker && onProgress(1, true));
@@ -84,6 +78,24 @@ export class Subtitles {
   // resolves once the selected subtitle can actually be drawn
   prepare() {
     return Promise.race([this.refresh(), new Promise(r => setTimeout(r, 15000))]).catch(console.error);
+  }
+  addTracks(list) {
+    for (const t of list) this.tracks.push({ ...t, id: 'mkv' + t.number, cues: [], lang: t.bcp || t.lang });
+    this.onchange();
+    // prefer Persian, then whatever the file marks as default
+    const usable = this.tracks.filter(t => t.kind !== 'image');
+    const pick = usable.find(t => /^(fa|per|fas)/.test(t.lang)) || usable.find(t => t.isDefault) || usable[0];
+    if (pick && !this.active) this.select(pick.id);
+  }
+  addFonts(fonts) {
+    this.fonts.push(...fonts);
+    if (this.active?.kind === 'ass') this.mountAss();
+  }
+  // cues arriving while a link is streaming
+  addCues(cues) {
+    for (const c of cues) this.tracks.find(t => t.number === c.track)?.cues.push(c);
+    if (this.active?.kind !== 'ass' || this.timer || !cues.some(c => c.track === this.active.number)) return;
+    this.timer = setTimeout(() => { this.timer = 0; this.refresh(); }, 500);
   }
   async addFile(file) {
     const src = decodeText(await file.arrayBuffer());

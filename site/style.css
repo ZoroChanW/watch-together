@@ -23,18 +23,37 @@ button.solid{background:var(--text);color:var(--bg);border-color:var(--text);fon
 button.solid:hover:not(:disabled){background:#d6d6d6}
 button.icon{width:38px;height:38px;padding:0;border:0;font-size:17px;flex:none}
 
-#room{border:1px solid var(--line);background:var(--surface);border-radius:20px;padding:14px;margin-bottom:14px}
-#lobby{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.or{color:var(--muted);font-size:12px}
-.joinbox{display:flex;flex:1;min-width:200px;border:1px solid var(--line);border-radius:99px;padding:2px}
+a.logo{color:inherit;text-decoration:none}
+#home{max-width:900px;margin:0 auto;text-align:center;padding-top:5vh}
+h1{font-size:clamp(26px,5vw,40px);line-height:1.5;margin:0 0 8px}
+.lead{color:var(--muted);font-size:14px;margin:0 0 32px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;text-align:right}
+article{display:flex;flex-direction:column;border:1px solid var(--line);background:var(--surface);border-radius:20px;padding:20px;transition:border-color .2s}
+article:hover{border-color:var(--line2)}
+article>i{font-size:22px}article h2{font-size:15px;margin:12px 0 4px}article p{color:var(--muted);font-size:12px;line-height:1.9;margin:0 0 18px;flex:1}
+.invited #cardJoin{order:-1;border-color:var(--text)}
+#homeMsg{color:var(--muted);font-size:13px;margin-top:20px}
+.joinbox{display:flex;border:1px solid var(--line);border-radius:99px;padding:2px;margin:0}
 .joinbox:focus-within{border-color:var(--line2)}
-.joinbox input{flex:1;min-width:0;border:0;height:34px;font-size:16px;letter-spacing:.15em;outline:0}
-.joinbox input::placeholder{letter-spacing:0;font-size:13px;text-align:right}
-.joinbox button{border:0;height:34px}
-.statusline{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;min-height:36px}
-#status{color:var(--muted);font-size:13px}
-.connected #lobby{display:none}
-.connected .statusline{margin:0}
+.joinbox input{flex:1;min-width:0;border:0;height:34px;font:inherit;font-size:16px;color:var(--text);background:transparent;padding:0 16px;outline:0}
+#code{letter-spacing:.15em}#code::placeholder{letter-spacing:0;font-size:13px;text-align:right}
+.joinbox button{border:0;height:34px;background:var(--raise)}
+#room{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);background:var(--surface);border-radius:20px;padding:8px 14px;margin-bottom:12px}
+#role{font-size:11px;font-weight:700;border:1px solid var(--line2);border-radius:99px;padding:2px 12px;white-space:nowrap}
+#role.leader{background:var(--text);color:var(--bg);border-color:var(--text)}
+#status{flex:1;min-width:140px;color:var(--muted);font-size:12px}
+.actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
+#lockRow{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}
+.no-control #mid,.no-control #seek{opacity:.25}
+
+#drop{position:absolute;inset:0;z-index:5;display:grid;place-items:center;overflow:auto;background:#000d;padding:8px}
+.panel{position:relative;width:min(420px,100%);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px}
+.panel .tabs{position:static;grid-template-columns:1fr 1fr;width:100%;margin:0}
+.panel>div{width:100%;display:flex;flex-direction:column;gap:8px}
+.panel small{color:var(--muted);font-size:11px}
+.panel .btn.solid{background:var(--text);color:var(--bg);border:0;font-weight:700;height:40px}
+.panel .btn.solid:hover{background:#d6d6d6}
+#dropClose{position:absolute;top:4px;left:4px;width:32px;height:32px;font-size:13px}
 #fname{color:#5c5c5c;font-size:12px;margin-top:12px;overflow-wrap:anywhere;direction:ltr;text-align:center}
 #warn{color:var(--text);font-size:13px;margin-top:8px;text-align:center}
 #warn:not(:empty){border:1px dashed var(--line2);border-radius:14px;padding:10px}
@@ -89,14 +108,13 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 button.center-box{height:max-content;border-radius:20px}
 .center-box small{color:var(--muted);font-size:11px}
 .ring{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;border:1px solid var(--line2);font-size:22px}
-#drop:hover{border-color:var(--line2)}#drop:hover .ring{background:var(--text);color:var(--bg)}
 #wait{cursor:default}#wait>i{font-size:24px}
 #wait.small{top:12px;bottom:auto;flex-direction:row;padding:6px 16px;font-size:12px;border-radius:99px;white-space:nowrap}
 #wait.small>i{font-size:13px}
 #wait.small button{height:28px;padding:0 12px}
 #spinner{position:absolute;top:14px;left:14px;width:22px;height:22px;border-radius:50%;border:2px solid #fff3;border-top-color:#fff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-#toast{position:absolute;top:52px;left:50%;transform:translateX(-50%);background:#000d;border:1px solid var(--line);border-radius:14px;padding:7px 16px;font-size:12px;width:max-content;max-width:90%;text-align:center;pointer-events:none;z-index:4}
+#toast{position:absolute;top:52px;left:50%;transform:translateX(-50%);background:#000d;border:1px solid var(--line);border-radius:14px;padding:7px 16px;font-size:12px;width:max-content;max-width:90%;text-align:center;pointer-events:none;z-index:6}
 .flash{position:absolute;top:50%;translate:0 -50%;width:84px;height:84px;border-radius:50%;background:#0008;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;opacity:0;pointer-events:none;z-index:2}
 .flash i{font-size:22px}
 #flashBack{left:12%}#flashFwd{right:12%}
@@ -141,10 +159,13 @@ body.locked{overflow:hidden}
 @media (max-width:600px){
   header{padding:14px 12px}
   main{padding-inline:8px}
-  .or{display:none}
-  #lobby>.solid{width:100%}
+  .cards{grid-template-columns:1fr}
+  #home{padding-top:1vh}
+  #status{order:3;flex-basis:100%}
+  .panel{gap:6px;padding:10px}.panel>b{display:none}
   #vol{display:none}
   #stage{aspect-ratio:4/3}
+  #wait.small{white-space:normal}
   #player:not(:fullscreen):not(.fake-full) #mid{top:44%}
   #sheet{top:auto;left:0;right:0;bottom:0;width:auto;max-height:76dvh;border-radius:24px 24px 0 0;animation-name:rise;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
   @keyframes rise{from{translate:0 30px;opacity:0}}
