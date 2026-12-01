@@ -37,6 +37,10 @@
       </label>
       <div id="spinner" hidden><i class="bi bi-arrow-repeat"></i></div>
       <button id="unlock" class="center-box" dir="rtl" hidden><i class="bi bi-play-circle"></i><b>برای شروع پخش لمس کن</b></button>
+      <div id="wait" class="center-box" dir="rtl" hidden>
+        <i class="bi bi-hourglass-split"></i><b id="waitText"></b>
+        <button id="skipWait">پخش بدون انتظار</button>
+      </div>
       <div id="toast" dir="rtl" hidden></div>
       <div id="mid" class="ui">
         <button id="back" aria-label="۱۰ ثانیه عقب" disabled><i class="bi bi-arrow-counterclockwise"></i><small>10</small></button>
@@ -61,6 +65,7 @@
       <div class="sheet-head"><b>تنظیمات پخش (فقط برای خودت)</b><button id="closeSheet" aria-label="بستن"><i class="bi bi-x-lg"></i></button></div>
       <h3><i class="bi bi-translate"></i> ترک صدا</h3>
       <div class="list" id="audioList"></div>
+      <label class="opt"><span>حالت سازگار صدا (اگر صدا قطع و وصل می‌شود)</span><input type="checkbox" id="compat"></label>
       <h3><i class="bi bi-badge-cc"></i> زیرنویس <small id="scan"></small></h3>
       <div class="list" id="subList"></div>
       <label class="btn"><i class="bi bi-file-earmark-plus"></i> افزودن فایل زیرنویس (SRT / ASS / VTT)
@@ -73,6 +78,8 @@
       <label class="opt"><span>رنگ</span><input type="color" id="subColor" value="#ffffff"></label>
       <label class="opt"><span>تیرگی پس‌زمینه</span><input type="range" id="subBg" min="0" max="1" step="0.1" value="0"></label>
       <small class="hint">اندازه، رنگ و جایگاه روی SRT و VTT اثر دارد؛ زیرنویس ASS استایل اصلی خودش را نگه می‌دارد.</small>
+      <h3><i class="bi bi-info-circle"></i> اطلاعات فایل</h3>
+      <pre id="info" dir="ltr"></pre>
     </div>
   </div>
   <div id="fname"></div>

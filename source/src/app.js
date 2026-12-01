@@ -21,7 +21,9 @@ function apply(force) {
   const target = Math.min(expected(), v.duration || 0);
   // never chase the clock while this side is still loading
   if (!force && (v.seeking || v.readyState < 3)) return;
-  if (force || Math.abs(v.currentTime - target) > (state.paused ? 0.05 : 0.5)) v.currentTime = target;
+  const drift = target - v.currentTime;
+  if (force || Math.abs(drift) > (state.paused ? 0.05 : 2)) { v.currentTime = target; v.playbackRate = 1; }
+  else if (!state.paused) v.playbackRate = Math.abs(drift) > 0.35 ? 1 + Math.sign(drift) * 0.05 : Math.abs(drift) < 0.1 ? 1 : v.playbackRate;
   if (state.paused || target >= v.duration) { v.pause(); $('unlock').hidden = true; }
   else if (v.paused) v.play().then(() => $('unlock').hidden = true)
     .catch(e => { if (e.name === 'NotAllowedError') $('unlock').hidden = false; });
@@ -31,6 +33,7 @@ function apply(force) {
 function act(paused, t) {
   if (!ready) return;
   t = Math.max(0, Math.min(t, v.duration));
+  if (!paused && (busy || peerBusy)) { paused = true; toast('صبر کنید تا زیرنویس هر دو طرف آماده شود.'); }
   state = { v: state.v + 1, paused, t, at: performance.now() };
   apply(true);
   send(snapshot('state'));
@@ -39,8 +42,30 @@ const toggle = () => act(!state.paused && !v.ended ? true : false, v.ended ? 0 :
 const skip = s => act(state.paused, v.currentTime + s);
 
 let lastSeen = 0;
+// "busy" = this side is still preparing the file or its subtitles; nobody plays meanwhile
+let busy = false, peerBusy = false, progress = 0;
+function holdAll() {
+  state = { v: state.v + 1, paused: true, t: expected(), at: performance.now() };
+  send(snapshot('state'));
+  apply(true);
+}
+function setBusy(on) {
+  if (busy === on) return renderWait();
+  busy = on;
+  send({ type: 'busy', busy });
+  if (on && !state.paused) holdAll();
+  renderWait();
+}
+function renderWait() {
+  $('wait').hidden = !(busy || peerBusy);
+  $('waitText').textContent = busy
+    ? 'در حال آماده‌سازی زیرنویس' + (progress ? ` ${Math.round(progress * 100)}٪` : '…')
+    : 'منتظر آماده شدن طرف مقابل…';
+  $('skipWait').hidden = !busy || !ready;
+}
 function onData(m) {
   lastSeen = Date.now();
+  if (m.type === 'busy') { peerBusy = m.busy; if (peerBusy && !state.paused) holdAll(); return renderWait(); }
   if (m.type === 'bye') return conn.close();
   if (m.type === 'ping') return send({ type: 'pong', s: m.s });
   if (m.type === 'pong') { latency = (performance.now() - m.s) / 2000; return; }
@@ -50,6 +75,7 @@ function onData(m) {
   const newer = isHost ? m.v > state.v : m.v >= state.v;
   if (m.type === 'beat' ? (isHost || m.v < state.v) : !newer) return;
   state = { v: m.v, paused: m.paused, t: m.t + (m.paused ? 0 : latency), at: performance.now() };
+  if ((busy || peerBusy) && !state.paused) return holdAll();
   apply(m.type === 'state');
 }
 
@@ -61,12 +87,14 @@ function wire(c) {
     online(true);
     send({ type: 'ping', s: performance.now() });
     sendMeta();
+    send({ type: 'busy', busy });
     if (isHost) send(snapshot('state'));
   });
   c.on('data', onData);
   c.on('close', () => {
     if (conn !== c) return;
     conn = null; remoteMeta = null; checkFiles(); online(false);
+    peerBusy = false; renderWait();
     if (ready) act(true, v.currentTime);
     say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال قطع شد. صفحه را دوباره باز کن.');
   });
@@ -127,23 +155,35 @@ async function loadFile(f) {
   v.removeAttribute('src'); v.load();
   $('warn').textContent = ''; $('fname').textContent = f.name;
   $('drop').hidden = true; $('spinner').hidden = false;
+  const isMatroska = /\.(mkv|webm)$/i.test(f.name);
+  progress = 0; setBusy(true);
+  let videoDone = false, subsDone = !isMatroska;
+  const settle = () => { if (gen === generation && videoDone && subsDone) setBusy(false); else renderWait(); };
   try {
     let opened = null;
     try { opened = await openMedia(f); } catch (e) { console.warn(e); }
     if (gen !== generation) return;
     media = opened;
-    if (/\.(mkv|webm)$/i.test(f.name)) subs.loadEmbedded(f, (p, done) =>
-      $('scan').textContent = done ? '' : `(در حال خواندن ${Math.round(p * 100)}٪)`);
+    if (isMatroska) subs.loadEmbedded(f, (p, done) => {
+      if (gen !== generation) return;
+      progress = p; subsDone = subsDone || done;
+      $('scan').textContent = done ? '' : `(در حال خواندن ${Math.round(p * 100)}٪)`;
+      settle();
+    });
     // MP4 with one audio track plays fine natively; everything else goes through the remuxer
     if (media && (/\.mkv$/i.test(f.name) || media.audios.length > 1)) {
       const preferred = media.audios.findIndex(a => a.isDefault);
       audioIndex = Math.max(0, preferred);
       mse = new MsePlayer(v, media, fail);
+      mse.compat = $('compat').checked;
       await mse.load(audioIndex, Math.max(0, Math.min(expected(), media.duration - 1)));
       audioWarning();
     } else v.src = url = URL.createObjectURL(f);
   } catch (e) { console.error(e); fail(e); }
+  if (gen !== generation) return;
+  videoDone = true; settle();
   renderAudio();
+  renderInfo();
 }
 function audioWarning() {
   if (mse?.audioFailed) toast('صدای این ترک در این مرورگر قابل پخش نیست (مثلاً DTS). ترک دیگری انتخاب کن.');
@@ -153,7 +193,7 @@ async function chooseAudio(i) {
   audioIndex = i; ready = false;
   $('spinner').hidden = false;
   renderAudio();
-  try { await mse.setAudio(i, expected()); audioWarning(); } catch (e) { fail(e); }
+  try { await mse.setAudio(i, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
 }
 $('file').onchange = e => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
 $('openFile').onclick = () => $('file').click();
@@ -171,6 +211,25 @@ function checkFiles() {
   if (ready) $('warn').textContent = remoteMeta && Math.abs(remoteMeta.duration - v.duration) > 1.5
     ? 'طول دو فایل فرق دارد؛ احتمالاً نسخه‌ها یکی نیستند.' : '';
 }
+
+$('skipWait').onclick = () => { subs.live = true; subs.refresh(); setBusy(false); };
+
+// technical details, useful when a particular file misbehaves
+async function renderInfo() {
+  if (!media) return $('info').textContent = '';
+  const a = media.audios[mse ? audioIndex : 0];
+  const parts = [`video: ${await media.video.getCodecParameterString()}`];
+  if (a) parts.push(`audio: ${await a.track.getCodecParameterString()} ${await a.track.getSampleRate()}Hz ${await a.track.getNumberOfChannels()}ch`);
+  parts.push(!mse ? 'mode: native' : !mse.plan ? 'mode: no audio' : mse.plan.copy ? 'mode: copy' : `mode: transcode → ${mse.plan.codec}`);
+  $('info').textContent = parts.join('\n');
+}
+try { $('compat').checked = localStorage.getItem('compat') === '1'; } catch {}
+$('compat').onchange = async () => {
+  try { localStorage.setItem('compat', $('compat').checked ? '1' : '0'); } catch {}
+  if (!mse) return;
+  mse.compat = $('compat').checked; ready = false;
+  try { await mse.setAudio(audioIndex, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
+};
 
 // ---------- audio and subtitle menus ----------
 function item(label, detail, active, onclick, disabled) {

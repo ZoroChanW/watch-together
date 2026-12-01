@@ -4,7 +4,7 @@ import { unzlibSync } from 'fflate';
 
 const reader = new FileReaderSync();
 let file, buf = new Uint8Array(0), bufStart = 0;
-const WINDOW = 1 << 20;
+const WINDOW = 8 << 20;
 function bytes(pos, len) {
   if (pos < bufStart || pos + len > bufStart + buf.length) {
     bufStart = pos;
@@ -110,6 +110,7 @@ function scan(f) {
         list.push(t);
       }
       postMessage({ type: 'tracks', tracks: list });
+      if (!tracks.size) break; // no readable subtitles: nothing to wait for
     } else if (h.id === ID.time) {
       clusterTime = uint(bytes(h.data, h.size));
     } else if (h.id === ID.simple && tracks.size) {

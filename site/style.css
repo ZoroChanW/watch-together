@@ -73,3 +73,6 @@ body.locked{overflow:hidden}
   #player:not(:fullscreen):not(.fake-full) #mid{top:42%}
   #sheet{top:auto;width:100%;max-height:75dvh;border:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0}
 }
+#wait{cursor:default}
+#info{font-size:12px;color:var(--muted);white-space:pre-wrap;user-select:text}
+#compat{width:22px;height:22px;flex:none;accent-color:var(--accent)}

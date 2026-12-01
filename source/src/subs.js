@@ -51,10 +51,11 @@ export class Subtitles {
     this.video = video; this.overlay = overlay;
     this.tracks = []; this.active = null; this.fonts = []; this.delay = 0; this.shown = '';
     this.onchange = () => {};
+    this.live = false; // true: show cues while the file is still being read
     const tick = () => { this.draw(); requestAnimationFrame(tick); };
     tick();
   }
-  reset() { this.select(null); this.worker?.terminate(); this.tracks = []; this.fonts = []; this.onchange(); }
+  reset() { this.live = false; this.select(null); this.worker?.terminate(); this.tracks = []; this.fonts = []; this.onchange(); }
   loadEmbedded(file, onProgress) {
     const w = this.worker = new Worker(asset('mkv-worker.js'));
     w.onmessage = ({ data }) => {
@@ -70,11 +71,19 @@ export class Subtitles {
         if (this.active?.kind === 'ass') this.mountAss();
       } else if (data.type === 'cues') {
         for (const c of data.cues) this.tracks.find(t => t.number === c.track)?.cues.push(c);
-        if (data.cues.some(c => c.track === this.active?.number)) this.refresh();
-        onProgress(data.progress, data.done);
+        if (data.done) this.prepare().finally(() => w === this.worker && onProgress(1, true));
+        else {
+          if (this.live && data.cues.some(c => c.track === this.active?.number)) this.refresh();
+          onProgress(data.progress, false);
+        }
       } else if (data.type === 'error') { console.error(data.message); onProgress(1, true); }
     };
+    w.onerror = () => onProgress(1, true);
     w.postMessage(file);
+  }
+  // resolves once the selected subtitle can actually be drawn
+  prepare() {
+    return Promise.race([this.refresh(), new Promise(r => setTimeout(r, 15000))]).catch(console.error);
   }
   async addFile(file) {
     const src = decodeText(await file.arrayBuffer());

@@ -23,11 +23,13 @@ export async function openMedia(file) {
 
 
 // how to deliver an audio track: copy it as is, or transcode, or give up
-async function planAudio(a) {
+async function planAudio(a, compat) {
   if (!a || !a.codec) return null;
   const config = await a.track.getDecoderConfig();
   const str = await a.track.getCodecParameterString();
-  if (config && str && MS().isTypeSupported(`audio/mp4; codecs="${str}"`)) return { copy: true, config, str };
+  // HE-AAC (and "compatible mode") is re-encoded: copying it often stutters in MSE
+  const heAac = a.codec === 'aac' && (/40\.(5|29)$/.test(str) || config?.sampleRate <= 24000);
+  if (!compat && !heAac && config && str && MS().isTypeSupported(`audio/mp4; codecs="${str}"`)) return { copy: true, config, str };
   if (!(await a.track.canDecode())) return null;
   for (const [codec, s] of [['aac', 'mp4a.40.2'], ['opus', 'opus']]) {
     if (MS().isTypeSupported(`audio/mp4; codecs="${s}"`) &&
@@ -35,6 +37,17 @@ async function planAudio(a) {
       return { copy: false, codec, str: s };
   }
   return null;
+}
+
+// exact length of one compressed audio frame, measured from the first packets
+async function frameDuration(track, config) {
+  const sink = new EncodedPacketSink(track);
+  let first = await sink.getFirstPacket(), p = first, n = 0;
+  while (p && n < 100) { const q = await sink.getNextPacket(p); if (!q) break; p = q; n++; }
+  if (n < 20 || !config?.sampleRate) return null;
+  const samples = (p.timestamp - first.timestamp) / n * config.sampleRate;
+  const known = [960, 1024, 1152, 1536, 1920, 2048, 4096].find(k => Math.abs(k - samples) / k < 0.004);
+  return known ? known / config.sampleRate : null;
 }
 
 export class MsePlayer {
@@ -54,7 +67,11 @@ export class MsePlayer {
   }
   async setAudio(index, at) {
     this.job++;
-    const plan = await planAudio(this.media.audios[index]);
+    const a = this.media.audios[index];
+    let plan = await planAudio(a, this.compat);
+    // if re-encoding isn't possible here, copying is still better than silence
+    if (!plan) plan = await planAudio(a, false);
+    if (plan?.copy) plan.frame = await frameDuration(a.track, plan.config);
     this.audio = index; this.plan = plan;
     this.audioFailed = this.media.audios.length > 0 && !plan;
     this.teardown();
@@ -156,6 +173,7 @@ export class MsePlayer {
     const vIter = vSink.packets(key);
     let v = await vIter.next(), s = aIter ? await aIter.next() : { done: true };
     let vFirst = true, aFirst = true;
+    let next = null; // where the following audio frame should start
     while ((!v.done || !s.done) && job === this.job) {
       if (!v.done && (s.done || v.value.timestamp <= s.value.timestamp)) {
         if (v.value.timestamp >= 0) {
@@ -164,7 +182,13 @@ export class MsePlayer {
         }
         v = await vIter.next();
       } else {
-        const x = s.value;
+        let x = s.value;
+        // MKV rounds timestamps to 1ms; put audio back on a gapless grid
+        if (next !== null && Math.abs(x.timestamp - next) < 0.005) {
+          if (plan.copy) x = x.clone({ timestamp: next }); else x.setTimestamp(next);
+        }
+        if (plan.copy && plan.frame) x = x.clone({ duration: plan.frame });
+        next = x.timestamp + x.duration;
         if (x.timestamp >= 0) {
           if (plan.copy) { await aSrc.add(x, aFirst ? { decoderConfig: plan.config } : undefined); aFirst = false; }
           else await aSrc.add(x);
