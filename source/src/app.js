@@ -12,7 +12,7 @@ let state = { v: 0, paused: true, t: 0, at: performance.now() };
 
 const say = s => $('status').textContent = s;
 const expected = () => state.paused || state.hold ? state.t : state.t + (performance.now() - state.at) / 1000;
-const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; };
+const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; document.body.classList.toggle('connected', on); };
 const send = m => { if (conn && conn.open) conn.send(m); };
 const snapshot = type => ({ type, v: state.v, paused: state.paused, hold: !!state.hold, t: expected() });
 const partner = () => !!(conn && conn.open && remoteMeta); // other side is here and has a file
@@ -40,7 +40,9 @@ function act(paused, t) {
   send(snapshot('state'));
 }
 const toggle = () => act(!state.paused && !v.ended ? true : false, v.ended ? 0 : v.currentTime);
-const skip = s => act(state.paused, v.currentTime + s);
+// short ripple on the side we jumped towards
+function flash(id) { const el = $(id); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+const skip = s => { if (!ready) return; flash(s < 0 ? 'flashBack' : 'flashFwd'); act(state.paused, v.currentTime + s); };
 
 let lastSeen = 0;
 // "busy" = this side is still preparing the file or its subtitles; nobody plays meanwhile
@@ -331,12 +333,18 @@ document.querySelectorAll('[data-delay]').forEach(b => b.onclick = () => {
 // subtitle look is remembered per device
 const looks = { subSize: ['--sub-size', ''], subPos: ['--sub-pos', '%'], subColor: ['--sub-color', ''], subBg: ['--sub-bg', ''] };
 for (const [id, [prop, unit]] of Object.entries(looks)) {
+  queueMicrotask(() => $(id).dispatchEvent(new Event('input', { bubbles: true })));
   const set = () => $('player').style.setProperty(prop, $(id).value + unit);
   try { $(id).value = localStorage.getItem(id) ?? $(id).value; } catch {}
   $(id).oninput = () => { set(); try { localStorage.setItem(id, $(id).value); } catch {} };
   set();
 }
 const sheet = open => { $('sheet').hidden = !open; poke(); };
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach(o => {
+    o.classList.toggle('active', o === b); $(o.dataset.tab).hidden = o !== b;
+  });
+});
 $('gear').onclick = () => sheet($('sheet').hidden);
 $('closeSheet').onclick = () => sheet(false);
 
@@ -345,6 +353,9 @@ $('play').onclick = toggle;
 $('back').onclick = () => skip(-10);
 $('fwd').onclick = () => skip(10);
 let dragging = false;
+// the filled part of a slider is painted from CSS variables
+const fill = el => el.style.setProperty('--p', 100 * (el.value - (el.min || 0)) / ((el.max || 100) - (el.min || 0) || 1) + '%');
+document.addEventListener('input', e => { if (e.target.type === 'range') fill(e.target); });
 $('seek').oninput = () => { dragging = true; poke(); };
 $('seek').onchange = e => { dragging = false; act(state.paused, +e.target.value); };
 $('unlock').onclick = () => apply(true);
@@ -365,7 +376,7 @@ v.addEventListener('pointerup', e => {
   // touch: double tap on a side skips 10s, single tap shows or hides the controls
   const x = e.offsetX / v.clientWidth, now = Date.now();
   if (now - lastTap < 300 && (x < 0.35 || x > 0.65)) {
-    skip(x < 0.5 ? -10 : 10); toast(x < 0.5 ? '۱۰ ثانیه عقب' : '۱۰ ثانیه جلو'); poke();
+    skip(x < 0.5 ? -10 : 10); poke();
   } else if ($('player').classList.contains('show') && !state.paused) $('player').classList.remove('show');
   else poke();
   lastTap = now;
@@ -379,7 +390,7 @@ if (v.volume !== 0.5) $('vol').hidden = true; // iOS: only the hardware buttons 
 else v.volume = 1;
 $('vol').oninput = e => { v.volume = +e.target.value; v.muted = false; };
 $('mute').onclick = () => v.muted = !v.muted;
-v.onvolumechange = () => icon($('mute'), v.muted || !v.volume ? 'volume-mute-fill' : 'volume-up-fill');
+v.onvolumechange = () => icon($('mute'), v.muted || !v.volume ? 'volume-mute' : 'volume-up');
 
 const isFull = () => document.fullscreenElement || $('player').classList.contains('fake-full');
 function fullIcon() { icon($('full'), isFull() ? 'fullscreen-exit' : 'fullscreen'); subs.repaint(); }
@@ -413,6 +424,10 @@ let wasPaused = true;
 setInterval(() => {
   if (!dragging) $('seek').value = v.currentTime;
   $('time').textContent = fmt(v.currentTime) + ' / ' + fmt(v.duration);
+  let end = 0;
+  for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.5) end = Math.max(end, v.buffered.end(i));
+  $('seek').style.setProperty('--b', 100 * end / (v.duration || 1) + '%');
+  fill($('seek')); fill($('vol'));
   const paused = state.paused || v.ended;
   icon($('play'), paused ? 'play-fill' : 'pause-fill');
   if (paused !== wasPaused) { wasPaused = paused; poke(); }
