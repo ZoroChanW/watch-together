@@ -243,7 +243,7 @@ async function loadSource(f) {
   v.removeAttribute('src'); v.load();
   $('warn').textContent = ''; $('fname').textContent = f.name;
   $('drop').hidden = true; $('dropClose').hidden = false; $('spinner').hidden = false;
-  const isMatroska = /\.(mkv|webm)$/i.test(f.name);
+  let isMatroska = /\.(mkv|webm)$/i.test(f.name);
   renderInfo();
   progress = 0; setBusy(true);
   let videoDone = false, subsDone = !isMatroska || isLink;
@@ -263,6 +263,7 @@ async function loadSource(f) {
     if (input) try { opened = await openMedia(input); } catch (e) { console.warn(e); }
     if (gen !== generation) return;
     media = opened;
+    if (isLink && media) isMatroska = /matroska|webm/i.test((await media.input.getFormat()).name);
     if (isLink && media && isMatroska) {
       const alive = fn => x => { if (gen === generation) fn(x); };
       await new RemoteSubtitles(remote, { onTracks: alive(t => subs.addTracks(t)), onFonts: alive(x => subs.addFonts(x)), onCues: alive(c => subs.addCues(c)) })
@@ -276,7 +277,7 @@ async function loadSource(f) {
       settle();
     });
     // MP4 with one audio track plays fine natively; everything else goes through the remuxer
-    if (media && (/\.mkv$/i.test(f.name) || media.audios.length > 1)) {
+    if (media && ((isMatroska && !/\.webm$/i.test(f.name)) || media.audios.length > 1)) {
       const preferred = media.audios.findIndex(a => a.isDefault);
       audioIndex = Math.max(0, preferred);
       mse = new MsePlayer(v, media, fail);
@@ -329,7 +330,11 @@ function newSource() {
 function playLink(value) {
   const item = parseLink(value);
   if (!item) return toast('یک لینک کامل و درست وارد کن (https://…).');
-  if (location.protocol === 'https:' && item.url.startsWith('http:')) return toast('مرورگر لینک http را روی این سایت باز نمی‌کند؛ لینک https لازم است.');
+  if (location.protocol === 'https:' && item.url.startsWith('http:')) {
+    item.url = item.url.replace('http:', 'https:');
+    item.upgraded = true;
+    toast('مرورگر http را روی این سایت نمی‌پذیرد؛ نسخه https همین لینک امتحان می‌شود.');
+  }
   link = item.url;
   if (isHost || !peer) newSource();
   loadSource(item);
@@ -368,7 +373,7 @@ v.onloadedmetadata = () => {
 };
 v.onerror = () => {
   if (!v.getAttribute('src')) return;
-  fail({ message: link ? 'این لینک باز نشد: سرور اجازه نمی‌دهد، لینک منقضی شده یا فرمت پشتیبانی نمی‌شود.' : 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' });
+  fail({ message: link.startsWith('https:') && $('link').value.trim().startsWith('http:') ? 'این سرور فقط http دارد و مرورگر اجازه پخش آن را روی این سایت نمی‌دهد. فایل را دانلود کن و از «فایل دستگاه» باز کن.' : link ? 'این لینک باز نشد: سرور اجازه نمی‌دهد، لینک منقضی شده یا فرمت پشتیبانی نمی‌شود.' : 'مرورگر نتوانست این فایل را پخش کند (کدک پشتیبانی نمی‌شود).' });
   setBusy(false);
 };
 v.onwaiting = v.onseeking = () => $('spinner').hidden = false;
