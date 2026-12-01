@@ -97,6 +97,14 @@ export class Subtitles {
     if (this.active?.kind !== 'ass' || this.timer || !cues.some(c => c.track === this.active.number)) return;
     this.timer = setTimeout(() => { this.timer = 0; this.refresh(); }, 500);
   }
+  // subtitle text that came from somewhere else (e.g. a server-side extractor)
+  addText(name, src, kind) {
+    const t = { id: 'srv' + this.tracks.length + Date.now(), name, lang: '', kind, external: true,
+      content: kind === 'ass' ? src : null, cues: kind === 'text' ? parseSrt(src) : [] };
+    this.tracks.push(t);
+    if (!this.active) this.select(t.id);
+    this.onchange();
+  }
   async addFile(file) {
     const src = decodeText(await file.arrayBuffer());
     const kind = /\.(ass|ssa)$/i.test(file.name) ? 'ass' : 'text';

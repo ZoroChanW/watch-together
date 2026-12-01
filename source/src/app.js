@@ -263,6 +263,8 @@ async function loadSource(f) {
     if (input) try { opened = await openMedia(input); } catch (e) { console.warn(e); }
     if (gen !== generation) return;
     media = opened;
+    // the browser may not read inside this file (no CORS): ask the host's own subtitle extractor
+    if (isLink && !input) serverSubtitles(item0(f), gen);
     if (isLink && media) isMatroska = /matroska|webm/i.test((await media.input.getFormat()).name);
     if (isLink && media && isMatroska) {
       const alive = fn => x => { if (gen === generation) fn(x); };
@@ -302,6 +304,27 @@ async function chooseAudio(i) {
   renderAudio();
   try { await mse.setAudio(i, expected()); audioWarning(); renderInfo(); } catch (e) { fail(e); }
 }
+// Some hosts extract subtitles themselves: GET /api/subtitle.php?file=<path>&action=extract&track=N&format=ass
+// Whether this works depends on the host allowing our site (CORS); failures are silent.
+function item0(f) { return f; }
+async function serverSubtitles(f, gen) {
+  let u;
+  try { u = new URL(f.url); } catch { return; }
+  if (!/\.mkv$/i.test(u.pathname)) return;
+  let found = 0;
+  for (let track = 0; track < 12; track++) {
+    try {
+      const api = `${u.origin}/api/subtitle.php?file=${encodeURIComponent(decodeURIComponent(u.pathname)).replace(/%20/g, '+')}&action=extract&track=${track}&format=ass`;
+      const res = await fetch(api);
+      const text = res.ok ? await res.text() : '';
+      if (gen !== generation || !/\[Events\]/i.test(text)) break;
+      subs.addText(`زیرنویس سرور ${track + 1}`, text, 'ass');
+      found++;
+    } catch (e) { console.warn('server subtitles', e); break; }
+  }
+  if (gen === generation && found) toast(`${found} زیرنویس از خود سرور گرفته شد.`);
+}
+
 // ---------- choosing what to play ----------
 function parseLink(value) {
   let u;
