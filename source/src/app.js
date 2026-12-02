@@ -1,4 +1,4 @@
-import { Peer } from 'peerjs';
+import { connectRelay, connectDirect } from './net.js';
 import { openMedia, MsePlayer } from './engine.js';
 import { RemoteFile, RemoteSubtitles } from './remote.js';
 import { Subtitles, langName } from './subs.js';
@@ -6,8 +6,11 @@ import { Subtitles, langName } from './subs.js';
 const $ = id => document.getElementById(id);
 const v = $('v');
 const icon = (el, name) => el.querySelector('i').className = 'bi bi-' + name;
-const PREFIX = 'wtsync-';
-let peer, conn, isHost = false, room = '', latency = 0, remoteMeta = null, ready = false;
+// everyone else in the room: id -> { meta, busy, latency, lastSeen }
+const peers = new Map();
+let net = null, hostId = '', isHost = false, room = '', ready = false;
+const anyPeer = f => [...peers.values()].some(f);
+const latency = () => isHost ? Math.max(0, ...[...peers.values()].map(p => p.latency || 0)) : peers.get(hostId)?.latency || 0;
 // shared playback state: position t was true at local time "at"
 let state = { v: 0, paused: true, t: 0, at: performance.now() };
 
@@ -16,9 +19,10 @@ const say = s => $('status').textContent = $('homeMsg').textContent = s;
 let link = '', locked = false;
 const expected = () => state.paused || state.hold ? state.t : state.t + (performance.now() - state.at) / 1000;
 const online = on => { $('pill').classList.toggle('on', on); $('peerState').textContent = on ? 'متصل' : 'آفلاین'; document.body.classList.toggle('connected', on); };
-const send = m => { if (conn && conn.open) conn.send(m); };
+// guests talk to the host only; the host talks to everyone (or one person)
+const send = (m, to) => net?.send(m, to || (isHost ? undefined : hostId));
 const snapshot = type => ({ type, v: state.v, paused: state.paused, hold: !!state.hold, t: expected() });
-const partner = () => !!(conn && conn.open && remoteMeta); // other side is here and has a file
+const partner = () => !!net && anyPeer(p => p.meta); // someone else is here and has a file
 
 function apply(force) {
   if (!ready) return;
@@ -36,7 +40,7 @@ function apply(force) {
 // a local user action: change the shared state, then tell the other side
 function act(paused, t, automatic) {
   if (!ready) return;
-  if (!automatic && locked && !isHost && conn?.open) return toast('کنترل پخش فعلاً دست لیدر اتاق است.');
+  if (!automatic && locked && !isHost && net) return toast('کنترل پخش فعلاً دست لیدر اتاق است.');
   t = Math.max(0, Math.min(t, v.duration));
   if (!paused && (busy || peerBusy)) { paused = true; toast('صبر کنید تا زیرنویس هر دو طرف آماده شود.'); }
   state = { v: state.v + 1, paused, hold: !paused && partner(), t, at: performance.now() };
@@ -46,11 +50,16 @@ function act(paused, t, automatic) {
 const toggle = () => act(!state.paused && !v.ended ? true : false, v.ended ? 0 : v.currentTime);
 // short ripple on the side we jumped towards
 function flash(id) { const el = $(id); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
-const skip = s => { if (!ready) return; if (locked && !isHost && conn?.open) return act(); flash(s < 0 ? 'flashBack' : 'flashFwd'); act(state.paused, v.currentTime + s); };
+const skip = s => { if (!ready) return; if (locked && !isHost && net) return act(); flash(s < 0 ? 'flashBack' : 'flashFwd'); act(state.paused, v.currentTime + s); };
 
-let lastSeen = 0;
 // "busy" = this side is still preparing the file or its subtitles; nobody plays meanwhile
 let busy = false, peerBusy = false, progress = 0;
+// the host tells everybody whether anybody (itself included) is still preparing
+function shareWait() {
+  if (!isHost) return;
+  peerBusy = anyPeer(p => p.busy);
+  send({ type: 'wait', on: peerBusy || busy });
+}
 function holdAll() {
   state = { v: state.v + 1, paused: true, hold: false, t: expected(), at: performance.now() };
   send(snapshot('state'));
@@ -59,7 +68,7 @@ function holdAll() {
 function setBusy(on) {
   if (busy === on) return renderWait();
   busy = on;
-  send({ type: 'busy', busy });
+  send({ type: 'busy', busy }); shareWait();
   if (on && !state.paused) holdAll();
   renderWait();
 }
@@ -85,16 +94,16 @@ function go() {
   const current = state;
   current.going = true;
   send({ type: 'go', v: current.v });
-  setTimeout(() => state === current && release(), Math.min(latency, 1) * 1000);
+  setTimeout(() => state === current && release(), Math.min(latency(), 1) * 1000);
 }
 let holdSince = 0;
 setInterval(() => {
   if (!state.hold) { if (holdSince) { holdSince = 0; renderWait(); } return; }
   holdSince ||= Date.now();
-  if (!conn || !conn.open) return release();
+  if (!net || (isHost && !peers.size)) return release();
   if (buffered() && !state.going) {
     if (!isHost && !state.reported) { state.reported = true; send({ type: 'ready', v: state.v, t: state.t }); }
-    if (isHost && (state.peerReady || !partner())) go();
+    if (isHost && (!partner() || [...peers].every(([id, p]) => !p.meta || p.busy || state.ready?.has(id)))) go();
   }
   renderWait();
 }, 100);
@@ -115,79 +124,107 @@ function renderWait() {
     : 'منتظر آماده شدن طرف مقابل…';
   $('skipWait').hidden = !busy || !ready;
 }
-function onData(m) {
-  lastSeen = Date.now();
-  if (m.type === 'busy') { peerBusy = m.busy; if (peerBusy && !state.paused) holdAll(); return renderWait(); }
-  if (m.type === 'bye') return conn.close();
-  if (m.type === 'lock') { if (!isHost) { locked = !!m.on; renderRole(); } return; }
-  if (m.type === 'source') return isHost ? undefined : followLeader(m.url);
-  if (m.type === 'ping') return send({ type: 'pong', s: m.s });
-  if (m.type === 'ready') { if (isHost && m.v === state.v && Math.abs(m.t - state.t) < 0.05) state.peerReady = true; return; }
-  if (m.type === 'go') { if (m.v === state.v) release(); return; }
-  if (m.type === 'pong') { latency = (performance.now() - m.s) / 2000; return; }
-  if (m.type === 'meta') { remoteMeta = m.duration ? m : null; return checkFiles(); }
+function onData(from, m) {
+  const p = peers.get(from);
+  if (p) p.lastSeen = Date.now();
+  // only the host decides what is playing
+  const fromHost = from === hostId;
+  if (m.type === 'busy') { if (p && isHost) { p.busy = !!m.busy; if (p.busy && !state.paused) holdAll(); shareWait(); renderWait(); } return; }
+  if (m.type === 'wait') { if (!isHost && fromHost) { peerBusy = !!m.on; if (peerBusy && !state.paused) holdAll(); renderWait(); } return; }
+  if (m.type === 'lock') { if (!isHost && fromHost) { locked = !!m.on; renderRole(); } return; }
+  if (m.type === 'source') return isHost || !fromHost ? undefined : followLeader(m.url);
+  if (m.type === 'ping') return send({ type: 'pong', s: m.s }, from);
+  if (m.type === 'pong') { if (p) p.latency = (performance.now() - m.s) / 2000; return; }
+  if (m.type === 'ready') {
+    if (isHost && m.v === state.v && Math.abs(m.t - state.t) < 0.05) (state.ready ||= new Set()).add(from);
+    return;
+  }
+  if (m.type === 'go') { if (fromHost && m.v === state.v) release(); return; }
+  if (m.type === 'meta') { if (p) { p.meta = m.duration ? m : null; checkFiles(); } return; }
   if (m.type !== 'state' && m.type !== 'beat') return;
+  if (!isHost && !fromHost) return;
   // simultaneous actions get the same version number: the host's one wins
   const newer = isHost ? m.v > state.v : m.v >= state.v;
   if (m.type === 'beat' ? (isHost || m.v < state.v) : !newer) return;
   if (m.type === 'beat' && (m.hold || state.hold)) return;
-  state = { v: m.v, paused: m.paused, hold: m.hold, t: m.t + (m.paused || m.hold ? 0 : latency), at: performance.now() };
+  state = { v: m.v, paused: m.paused, hold: m.hold, t: m.t + (m.paused || m.hold ? 0 : latency()), at: performance.now() };
+  if (isHost) send(snapshot('state')); // pass a guest's action on to everybody
   if ((busy || peerBusy) && !state.paused) return holdAll();
   apply(m.type === 'state');
 }
 
-function wire(c) {
-  conn = c;
-  c.on('open', () => {
-    lastSeen = Date.now();
-    say(isHost ? 'دوستت وصل شد.' : 'به اتاق وصل شدی.');
-    online(true);
-    send({ type: 'ping', s: performance.now() });
-    sendMeta();
-    send({ type: 'busy', busy });
-    if (isHost) { send(snapshot('state')); send({ type: 'lock', on: locked }); send({ type: 'source', url: link }); }
-    renderRole();
-  });
-  c.on('data', onData);
-  c.on('close', () => {
-    if (conn !== c) return;
-    conn = null; remoteMeta = null; checkFiles(); online(false);
-    peerBusy = false; release(); renderWait();
-    if (ready) act(true, v.currentTime, true);
-    locked = false; renderRole();
-    say(isHost ? 'طرف مقابل خارج شد. منتظر اتصال دوباره…' : 'اتصال با لیدر قطع شد. صفحه را دوباره باز کن.');
-  });
+const count = () => peers.size + 1;
+function roomStatus() {
+  say(isHost ? (peers.size ? `${count()} نفر در اتاق هستید.` : 'کد اتاق: ' + room + ' — منتظر دیگران…') : `${count()} نفر در اتاق هستید.`);
 }
+// a person showed up (or was already there when we arrived): tell them what they need to know
+function addPeer(id, host) {
+  if (id === net.id || peers.has(id)) { if (peers.has(id) && host) hostId = id; return; }
+  peers.set(id, { lastSeen: Date.now(), latency: 0, meta: null, busy: false });
+  if (host) hostId = id;
+  online(true);
+  roomStatus();
+  if (isHost || host) send({ type: 'ping', s: performance.now() }, id);
+  if (isHost) { send(snapshot('state'), id); send({ type: 'lock', on: locked }, id); send({ type: 'source', url: link }, id); send({ type: 'wait', on: peerBusy || busy }, id); }
+  if (isHost || host) { sendMeta(id); send({ type: 'busy', busy }, id); }
+  renderRole();
+}
+function dropPeer(id) {
+  if (!peers.delete(id)) return;
+  checkFiles(); release(); shareWait(); renderWait();
+  if (id === hostId) {
+    hostId = ''; locked = false; peerBusy = false;
+    if (ready) act(true, v.currentTime, true);
+    say('لیدر اتاق خارج شد. اگر برگردد خودکار وصل می‌شوی.');
+  } else if (ready && !state.paused && !peers.size && isHost) { /* keep playing alone */ }
+  if (isHost || id !== hostId) roomStatus();
+  renderRole();
+}
+let mode = 'relay'; // chosen on the home page; the invitation link carries it
+const handlers = () => ({
+  onOpen: ({ id, host, people }) => {
+    isHost = host; online(true);
+    location.hash = (mode === 'direct' ? 'p-' : '') + room;
+    showWatch(); renderRole();
+    $('copy').hidden = !host; $('invite').hidden = true;
+    for (const person of people) addPeer(person.id, person.host);
+    if (!host && !hostId) say('لیدر هنوز وصل نیست…');
+    else roomStatus();
+    if (host && !peers.size) say('کد اتاق: ' + room + ' — منتظر دیگران…');
+  },
+  onReopen: ({ people }) => {
+    // the connection came back after a drop: forget who left meanwhile, greet who is new
+    const here = new Set(people.map(x => x.id));
+    for (const id of [...peers.keys()]) if (!here.has(id)) dropPeer(id);
+    for (const person of people) addPeer(person.id, person.host);
+    online(true); say('دوباره وصل شدی.');
+  },
+  onPause: () => { online(false); say('اتصال قطع شد؛ در حال اتصال دوباره…'); },
+  onJoin: ({ id, host }) => addPeer(id, host),
+  onLeave: ({ id }) => dropPeer(id),
+  onMessage: onData,
+  onRefused: reason => {
+    net?.close(); net = null; peers.clear(); online(false); renderRole();
+    const retry = reason === 'unreachable' && mode === 'relay';
+    say({ 'no-room': 'اتاقی با این کد پیدا نشد یا لیدرش وصل نیست.', 'room-full': 'اتاق پر است.', 'room-taken': 'این کد اتاق همین الان استفاده می‌شود.',
+      unreachable: 'به رله وصل نشد (شاید این اینترنت آن را نمی‌پذیرد).' }[reason] || 'خطای اتصال: ' + reason);
+    $('create').disabled = $('join').disabled = false;
+    $('fallback').hidden = !retry;
+  },
+  onClose: () => { say('اتصال به اتاق از دست رفت. صفحه را دوباره باز کن.'); online(false); }
+});
 
 function start(host, code) {
-  isHost = host; room = code;
-  $('create').disabled = $('join').disabled = true;
+  room = code; peers.clear(); hostId = ''; isHost = host;
+  $('create').disabled = $('join').disabled = true; $('fallback').hidden = true;
   say('در حال اتصال…');
-  peer = new Peer(host ? PREFIX + code : undefined, window.PEER_OPTIONS || {});
-  peer.on('open', () => {
-    location.hash = code;
-    showWatch(); renderRole();
-    if (host) {
-      say('کد اتاق: ' + code + ' — منتظر نفر دوم…');
-      $('copy').hidden = false;
-      $('invite').hidden = true;
-    } else wire(peer.connect(PREFIX + code, { reliable: true }));
-  });
-  peer.on('connection', c => {
-    if (conn && conn.open) return c.on('open', () => c.close());
-    wire(c);
-  });
-  peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
-  peer.on('error', e => {
-    say(e.type === 'peer-unavailable' ? 'اتاقی با این کد پیدا نشد.' : 'خطای اتصال: ' + e.type);
-    if (!conn || !conn.open) { peer.destroy(); peer = null; $('create').disabled = $('join').disabled = false; renderRole(); }
-  });
+  net = (mode === 'direct' ? connectDirect(code, host, handlers(), window.PEER_OPTIONS || {}) : connectRelay(code, host, handlers(), window.RELAY_URL));
 }
 
 // ---------- pages and roles ----------
 function showWatch() { document.body.classList.add('watching'); $('home').hidden = true; $('watch').hidden = false; }
 function renderRole() {
-  const role = !peer || peer.destroyed ? 'solo' : isHost ? 'leader' : 'guest';
+  const role = !net ? 'solo' : isHost ? 'leader' : 'guest';
   $('role').textContent = { solo: 'تنها', leader: 'لیدر اتاق', guest: 'مهمان' }[role];
   $('role').className = role;
   $('lockRow').hidden = role !== 'leader';
@@ -198,21 +235,30 @@ function renderRole() {
   $('openFile').hidden = role === 'guest' && !!link;
   $('dropWait').hidden = role !== 'guest';
 }
+// invitation: #code (relay) or #p-code (direct)
+const invite = /^#(p-)?([a-z0-9]+)$/i.exec(location.hash);
 const newRoom = () => start(true, Math.random().toString(36).slice(2, 8).padEnd(6, '0'));
+// connection type: relay (default, many people) or direct (two people, no server)
+try { if (!invite) mode = localStorage.getItem('net') === 'direct' ? 'direct' : 'relay'; } catch {}
+const showMode = () => document.querySelectorAll('[data-net]').forEach(b => b.classList.toggle('active', b.dataset.net === mode));
+document.querySelectorAll('[data-net]').forEach(b => b.onclick = () => { mode = b.dataset.net; try { localStorage.setItem('net', mode); } catch {} showMode(); });
+showMode();
+$('fallback').onclick = () => { mode = 'direct'; showMode(); $('fallback').hidden = true; start(isHost, room); };
 $('create').onclick = () => { showWatch(); newRoom(); };
 $('invite').onclick = newRoom;
 $('solo').onclick = () => { showWatch(); renderRole(); say('تنها تماشا می‌کنی. هر وقت خواستی می‌توانی دوستت را دعوت کنی.'); };
 $('leave').onclick = $('home-link').onclick = e => {
   e.preventDefault();
   if (!document.body.classList.contains('watching')) return;
-  send({ type: 'bye' }); location.href = location.pathname;
+  net?.close(); location.href = location.pathname;
 };
 $('lock').onchange = () => { locked = $('lock').checked; send({ type: 'lock', on: locked }); };
 $('code').onkeydown = e => { if (e.key === 'Enter') $('join').click(); };
-$('join').onclick = () => { const c = $('code').value.trim().toLowerCase(); if (c) start(false, c); };
+$('join').onclick = () => { const c = $('code').value.trim().toLowerCase().replace(/^p-/, ''); if (c) start(false, c); };
 $('copy').onclick = () => navigator.clipboard.writeText(location.href)
   .then(() => $('copy').querySelector('span').textContent = 'کپی شد', () => prompt('لینک:', location.href));
-if (location.hash.length > 1) { $('code').value = location.hash.slice(1); say('به یک اتاق دعوت شده‌ای؛ دکمه «ورود» را بزن.'); document.body.classList.add('invited'); }
+if (invite) { mode = invite[1] ? 'direct' : 'relay'; $('code').value = invite[2].toLowerCase(); }
+if (invite) { say('به یک اتاق دعوت شده‌ای؛ دکمه «ورود» را بزن.'); document.body.classList.add('invited'); }
 
 // ---------- loading the local file ----------
 const subs = new Subtitles(v, $('subs'));
@@ -346,7 +392,7 @@ function unload() {
 // the leader (or a solo viewer) starts something new from the beginning
 function newSource() {
   state = { v: state.v + 1, paused: true, hold: false, t: 0, at: performance.now() };
-  remoteMeta = null;
+  peers.forEach(p => p.meta = null);
   send(snapshot('state'));
   send({ type: 'source', url: link });
 }
@@ -359,7 +405,7 @@ function playLink(value) {
     toast('مرورگر http را روی این سایت نمی‌پذیرد؛ نسخه https همین لینک امتحان می‌شود.');
   }
   link = item.url;
-  if (isHost || !peer) newSource();
+  if (isHost || !net) newSource();
   loadSource(item);
 }
 function followLeader(address) {
@@ -369,7 +415,7 @@ function followLeader(address) {
     return renderRole();
   }
   if (item.url === link) return;
-  link = item.url; remoteMeta = null;
+  link = item.url; peers.forEach(p => p.meta = null);
   renderRole();
   toast('در حال باز کردن لینک لیدر از ' + item.host);
   loadSource(item);
@@ -378,7 +424,7 @@ $('file').onchange = e => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
-  if (isHost || !peer) { const had = link; link = ''; if (had) newSource(); }
+  if (isHost || !net) { const had = link; link = ''; if (had) newSource(); }
   loadSource(f);
 };
 $('linkForm').onsubmit = e => { e.preventDefault(); playLink($('link').value); };
@@ -401,15 +447,17 @@ v.onerror = () => {
 };
 v.onwaiting = v.onseeking = () => $('spinner').hidden = false;
 v.oncanplay = v.onplaying = v.onseeked = () => $('spinner').hidden = v.readyState >= 2;
-function sendMeta() { if (ready) send({ type: 'meta', duration: v.duration, size: fileSize }); }
+function sendMeta(to) { if (ready) send({ type: 'meta', duration: v.duration, size: fileSize }, to); }
 function checkFiles() {
-  if (ready) $('warn').textContent = remoteMeta && Math.abs(remoteMeta.duration - v.duration) > 1.5
-    ? 'طول دو فایل فرق دارد؛ احتمالاً نسخه‌ها یکی نیستند.' : '';
+  const other = id => peers.get(id)?.meta;
+  const differs = (isHost ? [...peers.values()].map(p => p.meta) : [other(hostId)]).some(m => m && Math.abs(m.duration - v.duration) > 1.5);
+  if (ready) $('warn').textContent = differs ? 'طول فایل‌ها فرق دارد؛ احتمالاً نسخه‌ها یکی نیستند.' : '';
 }
 
 $('skipWait').onclick = () => {
   if (busy) { subs.live = true; subs.refresh(); return setBusy(false); }
-  send({ type: 'go', v: state.v }); release();
+  if (isHost) send({ type: 'go', v: state.v });
+  release();
 };
 // if one side runs out of data mid-playback, both stop and restart together
 let stallTimer, lastStall = 0;
@@ -576,10 +624,11 @@ setInterval(() => {
   icon($('play'), paused ? 'play-fill' : 'pause-fill');
   if (paused !== wasPaused) { wasPaused = paused; poke(); }
 }, 250);
-addEventListener('pagehide', () => send({ type: 'bye' }));
+addEventListener('pagehide', () => net?.close());
 // heartbeat: host keeps the guest from drifting
 setInterval(() => {
-  if (conn && conn.open && Date.now() - lastSeen > 15000) return conn.close();
+  // somebody silent for a long time has gone away without saying so
+  for (const [id, p] of peers) if ((isHost || id === hostId) && Date.now() - p.lastSeen > 25000) dropPeer(id);
   send({ type: 'ping', s: performance.now() });
   if (isHost && ready) {
     if (!state.paused && !state.hold && !v.paused && !v.seeking && v.readyState >= 3) state = { ...state, t: v.currentTime, at: performance.now() };

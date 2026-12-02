@@ -172,3 +172,9 @@ body.locked{overflow:hidden}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}#spinner{animation-duration:1s!important}}
 #stage:has(#drop:not([hidden])) :is(#bar,#shade){visibility:hidden}
+
+.netmode{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:22px;font-size:12px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--raise);border-radius:99px;padding:3px}
+.seg button{border:0;height:30px;color:var(--muted)}
+.seg button.active,.seg button.active:hover{background:var(--text);color:var(--bg);font-weight:700}
+#fallback{margin-top:10px}
