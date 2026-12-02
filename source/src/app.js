@@ -102,9 +102,12 @@ setInterval(() => {
   holdSince ||= Date.now();
   if (!net || (isHost && !peers.size)) return release();
   if (buffered() && !state.going) {
-    if (!isHost && !state.reported) { state.reported = true; send({ type: 'ready', v: state.v, t: state.t }); }
+    // keep reporting until the leader answers: a single lost or early "ready" must not freeze the room
+    if (!isHost && Date.now() - (state.reportAt || 0) > 1000) { state.reportAt = Date.now(); send({ type: 'ready', v: state.v, t: state.t }); }
     if (isHost && (!partner() || [...peers].every(([id, p]) => !p.meta || p.busy || state.ready?.has(id)))) go();
   }
+  // safety net: never stay frozen for ever because of a missed message
+  if (!isHost && buffered() && Date.now() - holdSince > 12000) release();
   renderWait();
 }, 100);
 
@@ -143,10 +146,12 @@ function onData(from, m) {
   if (m.type === 'ping') return send({ type: 'pong', s: m.s }, from);
   if (m.type === 'pong') { if (p) p.latency = (performance.now() - m.s) / 2000; return; }
   if (m.type === 'ready') {
-    if (isHost && m.v === state.v && Math.abs(m.t - state.t) < 0.05) (state.ready ||= new Set()).add(from);
+    if (!isHost || m.v !== state.v) return;
+    if (state.hold) { if (Math.abs(m.t - state.t) < 0.5) (state.ready ||= new Set()).add(from); }
+    else if (!state.paused) send({ type: 'go', v: state.v, t: expected() }, from); // this guest missed our go: say it again
     return;
   }
-  if (m.type === 'go') { if (fromHost && m.v === state.v) release(); return; }
+  if (m.type === 'go') { if (fromHost && m.v === state.v) { if (m.t != null && state.hold) state = { ...state, t: m.t + latency() }; release(); } return; }
   if (m.type === 'meta') { if (p) { p.meta = m.duration ? m : null; checkFiles(); } return; }
   if (m.type !== 'state' && m.type !== 'beat') return;
   if (!isHost && !fromHost) return;
@@ -211,17 +216,28 @@ const handlers = () => ({
   onLeave: ({ id }) => dropPeer(id),
   onMessage: onData,
   onRefused: reason => {
-    net?.close(); net = null; peers.clear(); online(false); renderRole();
-    const retry = reason === 'unreachable' && mode === 'relay';
+    net?.close(); net = null;
+    // joining: the code doesn't say which kind of room it is, so try the other kind before giving up
+    if (!isHost && (reason === 'no-room' || reason === 'unreachable') && !triedModes.has(mode === 'direct' ? 'relay' : 'direct')) {
+      firstReason = reason; mode = mode === 'direct' ? 'relay' : 'direct'; showMode(); return start(false, room, true);
+    }
+    // after trying both kinds, report the more useful of the two failures
+    if (!isHost && firstReason) { if (firstReason === 'no-room' && reason !== 'room-full') reason = 'no-room'; else if (reason !== 'no-room' && reason !== 'room-full') reason = 'both'; }
+    firstReason = ''; peers.clear(); online(false); renderRole();
+    const retry = isHost && reason === 'unreachable' && mode === 'relay';
     say({ 'no-room': 'اتاقی با این کد پیدا نشد یا لیدرش وصل نیست.', 'room-full': 'اتاق پر است.', 'room-taken': 'این کد اتاق همین الان استفاده می‌شود.',
-      unreachable: 'به رله وصل نشد (شاید این اینترنت آن را نمی‌پذیرد).' }[reason] || 'خطای اتصال: ' + reason);
+      unreachable: 'به رله وصل نشد (شاید این اینترنت آن را نمی‌پذیرد).', both: 'اتصال برقرار نشد؛ هم رله و هم اتصال مستقیم را امتحان کردم. اینترنتت را چک کن.' }[reason] || 'خطای اتصال: ' + reason);
     $('create').disabled = $('join').disabled = false;
     $('fallback').hidden = !retry;
   },
   onClose: () => { say('اتصال به اتاق از دست رفت. صفحه را دوباره باز کن.'); online(false); }
 });
 
-function start(host, code) {
+const triedModes = new Set();
+let firstReason = '';
+function start(host, code, again) {
+  if (!again) { triedModes.clear(); firstReason = ''; }
+  triedModes.add(mode);
   room = code; peers.clear(); hostId = ''; isHost = host;
   $('create').disabled = $('join').disabled = true; $('fallback').hidden = true;
   say('در حال اتصال…');
@@ -261,7 +277,7 @@ $('leave').onclick = $('home-link').onclick = e => {
 };
 $('lock').onchange = () => { locked = $('lock').checked; send({ type: 'lock', on: locked }); };
 $('code').onkeydown = e => { if (e.key === 'Enter') $('join').click(); };
-$('join').onclick = () => { const c = $('code').value.trim().toLowerCase().replace(/^p-/, ''); if (c) start(false, c); };
+$('join').onclick = () => { const raw = $('code').value.trim().toLowerCase(), c = raw.replace(/^p-/, ''); if (!c) return; if (raw.startsWith('p-')) mode = 'direct'; showMode(); start(false, c); };
 $('copy').onclick = () => navigator.clipboard.writeText(location.href)
   .then(() => $('copy').querySelector('span').textContent = 'کپی شد', () => prompt('لینک:', location.href));
 if (invite) { mode = invite[1] ? 'direct' : 'relay'; $('code').value = invite[2].toLowerCase(); }
