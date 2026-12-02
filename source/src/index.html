@@ -48,15 +48,9 @@
       <label id="lockRow" hidden>فقط من کنترل کنم <input type="checkbox" id="lock" class="switch"></label>
       <button id="invite" hidden><i class="bi bi-person-plus"></i> دعوت دوست</button>
       <button id="copy" hidden><i class="bi bi-link-45deg"></i> <span>کپی لینک دعوت</span></button>
-      <button id="chatBtn" class="icon" aria-label="چت" title="چت"><i class="bi bi-chat-dots"></i><b id="chatBadge" hidden></b></button>
+      <button id="chatBtn" class="icon" aria-label="چت" title="چت"><i class="bi bi-chat-dots"></i><b id="chatBadge" class="badge" hidden></b></button>
       <button id="leave" class="icon" aria-label="خروج" title="خروج"><i class="bi bi-box-arrow-left"></i></button>
     </span>
-  </div>
-
-  <div id="chat" dir="rtl" hidden>
-    <div class="chat-head"><b>چت اتاق</b><input id="chatName" maxlength="20" placeholder="اسم شما" autocomplete="off"><button id="chatClose" class="icon" aria-label="بستن"><i class="bi bi-x-lg"></i></button></div>
-    <div id="chatLog"></div>
-    <form id="chatForm"><input id="chatText" maxlength="500" placeholder="پیام…" autocomplete="off"><button class="icon" aria-label="ارسال"><i class="bi bi-send"></i></button></form>
   </div>
 
   <div id="player" class="show" dir="ltr">
@@ -90,6 +84,7 @@
         <button id="skipWait">پخش بدون انتظار</button>
       </div>
       <div id="toast" dir="rtl" hidden></div>
+      <div id="chatPop" dir="auto" hidden></div>
       <div id="mid" class="ui">
         <button id="back" class="skip" aria-label="۱۰ ثانیه عقب" disabled><i class="bi bi-arrow-counterclockwise"></i><small>10</small></button>
         <button id="play" aria-label="پخش و توقف" disabled><i class="bi bi-play-fill"></i></button>
@@ -105,11 +100,20 @@
           <span id="time">0:00 / 0:00</span>
           <span class="grow"></span>
           <button id="openFile" class="icon" aria-label="تغییر فایل" title="تغییر فایل"><i class="bi bi-folder2-open"></i></button>
+          <button id="chatFs" class="icon" aria-label="چت" title="چت (T)"><i class="bi bi-chat-dots"></i><b class="badge" hidden></b></button>
           <button id="gear" class="icon" aria-label="زیرنویس و صدا" title="زیرنویس و صدا (C)"><i class="bi bi-sliders2"></i></button>
           <button id="full" class="icon" aria-label="تمام صفحه" title="تمام صفحه (F)"><i class="bi bi-fullscreen"></i></button>
         </div>
       </div>
     </div>
+
+    <aside id="chat" dir="rtl" hidden aria-label="چت اتاق">
+      <div class="chat-head"><b>چت اتاق</b><small id="chatCount"></small>
+        <input id="chatName" maxlength="20" placeholder="اسم شما" autocomplete="off" aria-label="اسم شما">
+        <button id="chatClose" class="icon" aria-label="بستن چت"><i class="bi bi-x-lg"></i></button></div>
+      <div id="chatLog" role="log" aria-live="polite"><p id="chatEmpty">هنوز پیامی نیست. اولین نفر باش.</p></div>
+      <form id="chatForm" autocomplete="off"><input id="chatText" dir="auto" maxlength="500" placeholder="پیام…" enterkeyhint="send" aria-label="پیام"><button class="icon" aria-label="ارسال"><i class="bi bi-send-fill"></i></button></form>
+    </aside>
 
     <div id="sheet" dir="rtl" hidden>
       <div class="sheet-head"><div><b>تنظیمات پخش</b><small>فقط برای خودت</small></div>

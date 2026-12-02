@@ -135,8 +135,8 @@ function onData(from, m) {
   if (m.type === 'chat') {
     const t = String(m.t || '').slice(0, 500), n = String(m.n || '').slice(0, 20);
     if (!t) return;
-    chatAdd(n || (fromHost ? 'لیدر' : 'مهمان'), t, false);
-    if (isHost) peers.forEach((_, id) => id !== from && send({ type: 'chat', n, t }, id));
+    chatAdd(n || (fromHost ? 'لیدر' : 'مهمان'), t, false, fromHost || !!m.l);
+    if (isHost) peers.forEach((_, id) => id !== from && send({ type: 'chat', n, t, l: m.l ? 1 : 0 }, id));
     return;
   }
   if (m.type === 'busy') { if (p && isHost) { p.busy = !!m.busy; if (p.busy && !state.paused) holdAll(); shareWait(); renderWait(); } return; }
@@ -167,6 +167,7 @@ function onData(from, m) {
 
 const count = () => peers.size + 1;
 function roomStatus() {
+  $('chatCount').textContent = count() > 1 ? count() + ' نفر' : '';
   say(isHost ? (peers.size ? `${count()} نفر در اتاق هستید.` : 'کد اتاق: ' + room + ' — منتظر دیگران…') : `${count()} نفر در اتاق هستید.`);
 }
 // a person showed up (or was already there when we arrived): tell them what they need to know
@@ -660,29 +661,56 @@ setInterval(() => {
 }, 2000);
 
 // ---- chat ----
-let unread = 0;
-function chatAdd(name, text, mine) {
-  const log = $('chatLog'), d = document.createElement('div');
-  d.className = 'msg' + (mine ? ' mine' : '');
-  const b = document.createElement('b'); b.textContent = name;
-  const s = document.createElement('span'); s.textContent = text;
-  d.append(b, s); log.append(d); log.scrollTop = log.scrollHeight;
-  if (!mine && $('chat').hidden) { unread++; $('chatBadge').textContent = unread > 9 ? '9+' : unread; $('chatBadge').hidden = false; }
+let unread = 0, popTimer = 0;
+const hhmm = () => new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+function badges() {
+  document.querySelectorAll('.badge').forEach(b => { b.hidden = !unread; b.textContent = unread > 9 ? '9+' : unread; });
+}
+function chatAdd(name, text, mine, leader) {
+  const log = $('chatLog'), near = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  $('chatEmpty')?.remove();
+  const d = document.createElement('div'); d.className = 'msg' + (mine ? ' mine' : '');
+  const h = document.createElement('div'); h.className = 'who';
+  const n = document.createElement('b'); n.dir = 'auto'; n.textContent = name;
+  if (leader) n.classList.add('lead');
+  const t = document.createElement('time'); t.textContent = hhmm();
+  h.append(n, t);
+  const s = document.createElement('p'); s.dir = 'auto'; s.textContent = text; // dir=auto: Persian and English lines each align the right way
+  d.append(h, s); log.append(d);
+  while (log.children.length > 200) log.firstChild.remove();
+  if (near || mine) log.scrollTop = log.scrollHeight;
+  if (mine) return;
+  if ($('chat').hidden) {
+    unread++; badges();
+    if (isFull()) { // chat closed in full screen: show the message briefly, like a live-stream chat
+      const pop = $('chatPop'); pop.textContent = name + ': ' + text; pop.hidden = false;
+      clearTimeout(popTimer); popTimer = setTimeout(() => pop.hidden = true, 4500);
+    }
+  }
 }
 function chatToggle(on) {
   $('chat').hidden = !on;
-  if (on) { unread = 0; $('chatBadge').hidden = true; $('chatLog').scrollTop = 1e9; if (!matchMedia('(pointer:coarse)').matches) $('chatText').focus(); }
+  $('player').classList.toggle('chat-open', on);
+  if (on) {
+    unread = 0; badges(); $('chatPop').hidden = true;
+    $('chatLog').scrollTop = 1e9;
+    if (!matchMedia('(pointer:coarse)').matches) $('chatText').focus();
+  }
+  subs.repaint?.();
 }
-$('chatBtn').onclick = () => chatToggle($('chat').hidden);
+$('chatBtn').onclick = $('chatFs').onclick = () => chatToggle($('chat').hidden);
 $('chatClose').onclick = () => chatToggle(false);
+document.addEventListener('keydown', e => { if (e.code === 'KeyT' && !/INPUT|TEXTAREA/.test(e.target.tagName) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); chatToggle($('chat').hidden); } });
 try { $('chatName').value = localStorage.getItem('chatName') || ''; } catch {}
 $('chatName').onchange = () => { try { localStorage.setItem('chatName', $('chatName').value.trim()); } catch {} };
 $('chatForm').onsubmit = e => {
   e.preventDefault();
   const t = $('chatText').value.trim();
-  if (!t || !net) return;
+  if (!t) return;
+  if (!net) return chatAdd('سیستم', 'برای چت باید در یک اتاق باشی.', false);
   const n = $('chatName').value.trim() || (isHost ? 'لیدر' : 'مهمان');
   $('chatText').value = '';
   chatAdd('من', t, true);
-  send({ type: 'chat', n, t });
+  send({ type: 'chat', n, t, l: isHost ? 1 : 0 });
+  $('chatText').focus();
 };
