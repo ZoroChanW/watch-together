@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0a">
+<title>تماشای همزمان</title>
+<link rel="stylesheet" href="icons/bootstrap-icons.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="./" id="home-link"><span class="mark"><i class="bi bi-play-fill"></i></span> تماشای همزمان</a>
+  <div class="pill" id="pill"><span class="dot"></span> <span id="peerState">آفلاین</span></div>
+</header>
+<main>
+<section id="home">
+  <h1>بشینیم ببینیم؟<br>فرقی نداره از هرجا میشه دید.</h1>
+  <p class="lead">فایل خودتان یا یک لینک مستقیم؛ پخش و توقف برای هر دو همزمان است.</p>
+  <div class="cards">
+    <article id="cardCreate">
+      <i class="bi bi-people"></i><h2>ساخت اتاق</h2>
+      <p>تو لیدر می‌شوی، لینک دعوت می‌فرستی و ویدیو را انتخاب می‌کنی.</p>
+      <button id="create" class="solid">ساخت اتاق</button>
+    </article>
+    <article id="cardJoin">
+      <i class="bi bi-door-open"></i><h2>ورود به اتاق</h2>
+      <p>کدی که دوستت فرستاده را وارد کن.</p>
+      <div class="joinbox"><input type="text" id="code" placeholder="کد اتاق" dir="ltr" maxlength="8" autocapitalize="off" autocomplete="off"><button id="join">ورود</button></div>
+    </article>
+    <article id="cardSolo">
+      <i class="bi bi-person"></i><h2>تماشای تنها</h2>
+      <p>بدون اتاق؛ فایل یا لینک را باز کن و ببین.</p>
+      <button id="solo">شروع</button>
+    </article>
+  </div>
+  <p id="homeMsg"></p>
+</section>
+
+<section id="watch" hidden>
+  <div id="room">
+    <span id="role"></span>
+    <span id="status"></span>
+    <span class="actions">
+      <label id="lockRow" hidden>فقط من کنترل کنم <input type="checkbox" id="lock" class="switch"></label>
+      <button id="invite" hidden><i class="bi bi-person-plus"></i> دعوت دوست</button>
+      <button id="copy" hidden><i class="bi bi-link-45deg"></i> <span>کپی لینک دعوت</span></button>
+      <button id="leave" class="icon" aria-label="خروج" title="خروج"><i class="bi bi-box-arrow-left"></i></button>
+    </span>
+  </div>
+
+  <div id="player" class="show" dir="ltr">
+    <div id="stage">
+      <video id="v" playsinline webkit-playsinline preload="auto"></video>
+      <div id="subs"></div>
+      <div id="shade" class="ui"></div>
+      <div id="drop" dir="rtl">
+        <div class="panel">
+          <button id="dropClose" class="icon" aria-label="بستن" hidden><i class="bi bi-x-lg"></i></button>
+          <b>چه چیزی ببینیم؟</b>
+          <nav class="tabs"><button data-source="srcFile" class="active">فایل دستگاه</button><button data-source="srcLink">لینک مستقیم</button></nav>
+          <div id="srcFile">
+            <label class="btn solid"><i class="bi bi-folder2-open"></i> انتخاب فیلم یا انیمه
+              <input type="file" id="file" accept="video/*,.mkv,.mka" hidden></label>
+            <small>فایل آپلود نمی‌شود و روی دستگاه خودت می‌ماند</small>
+          </div>
+          <div id="srcLink" hidden>
+            <form id="linkForm" class="joinbox" novalidate><input type="url" id="link" placeholder="https://…/video.mkv" dir="ltr" autocomplete="off"><button>پخش</button></form>
+            <small>در اتاق، لینک لیدر برای دوستش هم خودکار باز می‌شود</small>
+          </div>
+          <small id="dropWait" hidden>یا صبر کن لیدر لینک بگذارد</small>
+        </div>
+      </div>
+      <div id="flashBack" class="flash"><i class="bi bi-rewind-fill"></i><span>10</span></div>
+      <div id="flashFwd" class="flash"><i class="bi bi-fast-forward-fill"></i><span>10</span></div>
+      <div id="spinner" hidden></div>
+      <button id="unlock" class="center-box" dir="rtl" hidden><span class="ring"><i class="bi bi-play-fill"></i></span><b>برای شروع پخش لمس کن</b></button>
+      <div id="wait" class="center-box" dir="rtl" hidden>
+        <i class="bi bi-hourglass-split"></i><b id="waitText"></b>
+        <button id="skipWait">پخش بدون انتظار</button>
+      </div>
+      <div id="toast" dir="rtl" hidden></div>
+      <div id="mid" class="ui">
+        <button id="back" class="skip" aria-label="۱۰ ثانیه عقب" disabled><i class="bi bi-arrow-counterclockwise"></i><small>10</small></button>
+        <button id="play" aria-label="پخش و توقف" disabled><i class="bi bi-play-fill"></i></button>
+        <button id="fwd" class="skip" aria-label="۱۰ ثانیه جلو" disabled><i class="bi bi-arrow-clockwise"></i><small>10</small></button>
+      </div>
+      <div id="bar" class="ui">
+        <input type="range" id="seek" min="0" max="0" step="0.1" value="0" disabled aria-label="زمان">
+        <div class="line">
+          <span class="volume">
+            <button id="mute" class="icon" aria-label="صدا"><i class="bi bi-volume-up"></i></button>
+            <input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="بلندی صدا">
+          </span>
+          <span id="time">0:00 / 0:00</span>
+          <span class="grow"></span>
+          <button id="openFile" class="icon" aria-label="تغییر فایل" title="تغییر فایل"><i class="bi bi-folder2-open"></i></button>
+          <button id="gear" class="icon" aria-label="زیرنویس و صدا" title="زیرنویس و صدا (C)"><i class="bi bi-sliders2"></i></button>
+          <button id="full" class="icon" aria-label="تمام صفحه" title="تمام صفحه (F)"><i class="bi bi-fullscreen"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sheet" dir="rtl" hidden>
+      <div class="sheet-head"><div><b>تنظیمات پخش</b><small>فقط برای خودت</small></div>
+        <button id="closeSheet" class="icon" aria-label="بستن"><i class="bi bi-x-lg"></i></button></div>
+      <nav class="tabs">
+        <button data-tab="tabSubs" class="active">زیرنویس</button>
+        <button data-tab="tabAudio">صدا</button>
+        <button data-tab="tabLook">ظاهر</button>
+      </nav>
+      <section id="tabSubs">
+        <small id="scan" class="hint"></small>
+        <div class="list" id="subList"></div>
+        <label class="btn"><i class="bi bi-plus-lg"></i> افزودن فایل SRT / ASS / VTT
+          <input type="file" id="subFile" accept=".srt,.ass,.ssa,.vtt" hidden></label>
+        <div class="opt"><span>هماهنگی زمان</span>
+          <span class="stepper" dir="ltr"><button data-delay="-0.5" class="icon"><i class="bi bi-dash-lg"></i></button><output id="delay">0.0s</output><button data-delay="0.5" class="icon"><i class="bi bi-plus-lg"></i></button></span></div>
+      </section>
+      <section id="tabAudio" hidden>
+        <div class="list" id="audioList"></div>
+        <label class="opt"><span>حالت سازگار صدا<small>اگر صدا قطع و وصل می‌شود</small></span><input type="checkbox" id="compat" class="switch"></label>
+        <h3>اطلاعات فایل</h3>
+        <pre id="info" dir="ltr"></pre>
+      </section>
+      <section id="tabLook" hidden>
+        <label class="opt"><span>اندازه</span><input type="range" id="subSize" min="0.6" max="2" step="0.1" value="1" dir="ltr"></label>
+        <label class="opt"><span>فاصله از پایین</span><input type="range" id="subPos" min="2" max="60" step="1" value="6" dir="ltr"></label>
+        <label class="opt"><span>تیرگی پس‌زمینه</span><input type="range" id="subBg" min="0" max="1" step="0.1" value="0" dir="ltr"></label>
+        <label class="opt"><span>رنگ متن</span><input type="color" id="subColor" value="#ffffff"></label>
+        <p class="hint">این تنظیمات روی SRT و VTT اثر دارد؛ زیرنویس ASS استایل اصلی خودش را نگه می‌دارد.</p>
+      </section>
+    </div>
+  </div>
+  <div id="fname"></div>
+  <div id="warn"></div>
+</section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
