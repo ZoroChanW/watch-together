@@ -129,6 +129,13 @@ function onData(from, m) {
   if (p) p.lastSeen = Date.now();
   // only the host decides what is playing
   const fromHost = from === hostId;
+  if (m.type === 'chat') {
+    const t = String(m.t || '').slice(0, 500), n = String(m.n || '').slice(0, 20);
+    if (!t) return;
+    chatAdd(n || (fromHost ? 'لیدر' : 'مهمان'), t, false);
+    if (isHost) peers.forEach((_, id) => id !== from && send({ type: 'chat', n, t }, id));
+    return;
+  }
   if (m.type === 'busy') { if (p && isHost) { p.busy = !!m.busy; if (p.busy && !state.paused) holdAll(); shareWait(); renderWait(); } return; }
   if (m.type === 'wait') { if (!isHost && fromHost) { peerBusy = !!m.on; if (peerBusy && !state.paused) holdAll(); renderWait(); } return; }
   if (m.type === 'lock') { if (!isHost && fromHost) { locked = !!m.on; renderRole(); } return; }
@@ -635,3 +642,31 @@ setInterval(() => {
     send(snapshot('beat'));
   }
 }, 2000);
+
+// ---- chat ----
+let unread = 0;
+function chatAdd(name, text, mine) {
+  const log = $('chatLog'), d = document.createElement('div');
+  d.className = 'msg' + (mine ? ' mine' : '');
+  const b = document.createElement('b'); b.textContent = name;
+  const s = document.createElement('span'); s.textContent = text;
+  d.append(b, s); log.append(d); log.scrollTop = log.scrollHeight;
+  if (!mine && $('chat').hidden) { unread++; $('chatBadge').textContent = unread > 9 ? '9+' : unread; $('chatBadge').hidden = false; }
+}
+function chatToggle(on) {
+  $('chat').hidden = !on;
+  if (on) { unread = 0; $('chatBadge').hidden = true; $('chatLog').scrollTop = 1e9; if (!matchMedia('(pointer:coarse)').matches) $('chatText').focus(); }
+}
+$('chatBtn').onclick = () => chatToggle($('chat').hidden);
+$('chatClose').onclick = () => chatToggle(false);
+try { $('chatName').value = localStorage.getItem('chatName') || ''; } catch {}
+$('chatName').onchange = () => { try { localStorage.setItem('chatName', $('chatName').value.trim()); } catch {} };
+$('chatForm').onsubmit = e => {
+  e.preventDefault();
+  const t = $('chatText').value.trim();
+  if (!t || !net) return;
+  const n = $('chatName').value.trim() || (isHost ? 'لیدر' : 'مهمان');
+  $('chatText').value = '';
+  chatAdd('من', t, true);
+  send({ type: 'chat', n, t });
+};

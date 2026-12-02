@@ -48,8 +48,15 @@
       <label id="lockRow" hidden>فقط من کنترل کنم <input type="checkbox" id="lock" class="switch"></label>
       <button id="invite" hidden><i class="bi bi-person-plus"></i> دعوت دوست</button>
       <button id="copy" hidden><i class="bi bi-link-45deg"></i> <span>کپی لینک دعوت</span></button>
+      <button id="chatBtn" class="icon" aria-label="چت" title="چت"><i class="bi bi-chat-dots"></i><b id="chatBadge" hidden></b></button>
       <button id="leave" class="icon" aria-label="خروج" title="خروج"><i class="bi bi-box-arrow-left"></i></button>
     </span>
+  </div>
+
+  <div id="chat" dir="rtl" hidden>
+    <div class="chat-head"><b>چت اتاق</b><input id="chatName" maxlength="20" placeholder="اسم شما" autocomplete="off"><button id="chatClose" class="icon" aria-label="بستن"><i class="bi bi-x-lg"></i></button></div>
+    <div id="chatLog"></div>
+    <form id="chatForm"><input id="chatText" maxlength="500" placeholder="پیام…" autocomplete="off"><button class="icon" aria-label="ارسال"><i class="bi bi-send"></i></button></form>
   </div>
 
   <div id="player" class="show" dir="ltr">
